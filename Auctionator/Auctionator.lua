@@ -553,6 +553,12 @@ local function Atr_SlashCmdFunction(msg)
 		elseif (param1 == "posthistory") then
 			AUCTIONATOR_PRICING_HISTORY = {};
 			zc.msg_atr (ZT("pricing history cleared"));
+
+		elseif (param1 == "skin") then
+			if Atr_ApplyLibElvBridgeSkins then
+				Atr_ApplyLibElvBridgeSkins()
+				zc.msg_atr("ElvUI skinning applied")
+			end
 		end
 
 		collectgarbage  ("collect");
@@ -5158,9 +5164,13 @@ function Atr_Mask_OnHide(self)
 		end
 end
 
+local Atr_ApplyLibElvBridgeSkins
+
 local Atr_OnAuctionFrameShown = function()
 	Atr_Mask_Reanchor()
-	Atr_ApplyLibElvBridgeSkins()
+	if Atr_ApplyLibElvBridgeSkins then
+		Atr_ApplyLibElvBridgeSkins()
+	end
 end
 
 ----------------------------------------------------------------------
@@ -5364,71 +5374,126 @@ local Atr_ContainerFrameItemButton_OnClick_quicksell = function(self, button, ..
 end
 
 ----------------------------------------------------------------------
--- LibElvBridge skin application on Auctionator frames
+-- LibElvBridge skin application on Auctionator frames (Phase 2)
 ----------------------------------------------------------------------
-local Atr_ApplyLibElvBridgeSkins = function()
+Atr_ApplyLibElvBridgeSkins = function()
 	local leb = LibStub and LibStub("LibElvBridge-1.0", true) or _G.LibElvBridge
 	if not leb or type(leb.SkinFrame) ~= "function" then return end
 	local LEB = leb
-	if type(LEB) ~= 'table' then
-		return
-		end
+
+	-- Main Auctionator base and mask
 	if Auctionator and Auctionator.SetParent then
 		LEB:SkinFrame(Auctionator)
-		end
+	end
 	if Atr_Mask then
 		LEB:SkinFrame(Atr_Mask)
-		end
-	for i = 1, 4 do
-		local tab = _G['AuctionFrameTab' .. i]
-		if tab then
-			LEB:SkinButton(tab)
+	end
+
+	-- AuctionFrame tabs (including Auctionator tabs 4, 5, 6...)
+	if AuctionFrame and AuctionFrame.numTabs then
+		for i = 1, AuctionFrame.numTabs do
+			local tab = _G["AuctionFrameTab" .. i]
+			if tab then
+				LEB:SkinTab(tab)
 			end
 		end
-	if Atr_Search_Box then
-		LEB:SkinEditBox(Atr_Search_Box)
+	end
+
+	-- History list tabs (Current / Past / Other)
+	if Atr_ListTabs then
+		LEB:SkinTab(Atr_ListTabsTab1)
+		LEB:SkinTab(Atr_ListTabsTab2)
+		LEB:SkinTab(Atr_ListTabsTab3)
+	end
+
+	-- Dialogs & Popups
+	if Atr_Confirm_Frame then LEB:SkinFrame(Atr_Confirm_Frame) end
+	if Atr_Error_Frame then LEB:SkinFrame(Atr_Error_Frame) end
+	if Atr_Buy_Confirm_Frame then LEB:SkinFrame(Atr_Buy_Confirm_Frame) end
+	if Atr_CheckActives_Frame then LEB:SkinFrame(Atr_CheckActives_Frame) end
+	if Atr_CancelAuction_Confirm_Frame then LEB:SkinFrame(Atr_CancelAuction_Confirm_Frame) end
+	if Atr_FullScanFrame then LEB:SkinFrame(Atr_FullScanFrame) end
+	if Atr_Adv_Search_Dialog then LEB:SkinFrame(Atr_Adv_Search_Dialog) end
+
+	-- EditBoxes
+	if Atr_Search_Box then LEB:SkinEditBox(Atr_Search_Box) end
+	if Atr_Batch_NumAuctions then LEB:SkinEditBox(Atr_Batch_NumAuctions) end
+	if Atr_Batch_Stacksize then LEB:SkinEditBox(Atr_Batch_Stacksize) end
+	if Atr_Buy_Confirm_Numstacks then LEB:SkinEditBox(Atr_Buy_Confirm_Numstacks) end
+	if Atr_AS_Searchtext then LEB:SkinEditBox(Atr_AS_Searchtext) end
+	if Atr_AS_Minlevel then LEB:SkinEditBox(Atr_AS_Minlevel) end
+	if Atr_AS_Maxlevel then LEB:SkinEditBox(Atr_AS_Maxlevel) end
+	if Atr_Starting_Discount then LEB:SkinEditBox(Atr_Starting_Discount) end
+	if Atr_Mem_EB_itemName then LEB:SkinEditBox(Atr_Mem_EB_itemName) end
+	if Atr_Mem_EB_stackSize then LEB:SkinEditBox(Atr_Mem_EB_stackSize) end
+
+	-- Money input editboxes (Gold/Silver/Copper)
+	if Atr_StackPrice then LEB:SkinMoneyFrame(Atr_StackPrice) end
+	if Atr_ItemPrice then LEB:SkinMoneyFrame(Atr_ItemPrice) end
+	if Atr_StartingPrice then LEB:SkinMoneyFrame(Atr_StartingPrice) end
+
+	-- Buttons
+	local buttonsToSkin = {
+		Atr_Search_Button,
+		Atr_Adv_Search_Button,
+		Atr_CheckActiveButton,
+		Atr_CancelAllUndercutsButton,
+		Atr_FullScanButton,
+		Auctionator1Button,
+		Atr_SellBrowser_Toggle,
+		Atr_CreateAuctionButton,
+		Atr_AddToSListButton,
+		Atr_RemFromSListButton,
+		Atr_DelSListButton,
+		Atr_NewSListButton,
+		AuctionatorCloseButton,
+		Atr_CancelSelectionButton,
+		Atr_Buy1_Button,
+		Atr_Back_Button,
+		Atr_Confirm_Cancel,
+		Atr_Buy_Confirm_CancelBut,
+		Atr_Buy_Confirm_OKBut,
+		Atr_CheckActives_Yes_Button,
+		Atr_CheckActives_No_Button,
+		Atr_FullScanDone,
+		Atr_FullScanStartButton,
+		Atr_Adv_Search_ResetBut,
+		Atr_Adv_Search_CancelBut,
+		Atr_Adv_Search_OKBut,
+	}
+	for _, btn in ipairs(buttonsToSkin) do
+		if btn then
+			LEB:SkinButton(btn)
 		end
-	if Atr_StackPrice then
-		LEB:SkinEditBox(Atr_StackPrice)
-		end
-	if Atr_StartingPrice then
-		LEB:SkinEditBox(Atr_StartingPrice)
-		end
-	if Atr_Search_Button then
-		LEB:SkinButton(Atr_Search_Button)
-		end
-	if Atr_Adv_Search_Button then
-		LEB:SkinButton(Atr_Adv_Search_Button)
-		end
-	if Atr_CheckActiveButton then
-		LEB:SkinButton(Atr_CheckActiveButton)
-		end
-	if Atr_FullScanButton then
-		LEB:SkinButton(Atr_FullScanButton)
-		end
-	if Auctionator1Button then
-		LEB:SkinButton(Auctionator1Button)
-		end
-	if AuctionatorScrollFrame then
-		local sb = AuctionatorScrollFrame.ScrollBar
-		if sb then
-			LEB:SkinScrollBar(sb)
-			end
-		end
-	if Atr_Hlist_ScrollFrame then
-		local sb = Atr_Hlist_ScrollFrame.ScrollBar
-		if sb then
-			LEB:SkinScrollBar(sb)
-			end
-		end
-	if Atr_SellBrowser then
-		local sb = Atr_SellBrowser.ScrollBar
-		if sb then
-			LEB:SkinScrollBar(sb)
-			end
-		end
-	LEB:SkinDropDown(Atr_DropDown1, 1)
-	LEB:SkinDropDown(Atr_DropDownSL, 1)
+	end
+
+	-- CheckButtons
+	if Atr_FullScan_Slow then LEB:SkinCheckBox(Atr_FullScan_Slow) end
+	if Atr_RB_S then LEB:SkinCheckBox(Atr_RB_S) end
+	if Atr_RB_M then LEB:SkinCheckBox(Atr_RB_M) end
+	if Atr_RB_L then LEB:SkinCheckBox(Atr_RB_L) end
+
+	-- Item icon slots
+	if Atr_SellControls_Tex then LEB:SkinItemButton(Atr_SellControls_Tex) end
+	if Atr_RecommendItem_Tex then LEB:SkinItemButton(Atr_RecommendItem_Tex) end
+
+	-- ScrollBars
+	if AuctionatorScrollFrame and AuctionatorScrollFrame.ScrollBar then
+		LEB:SkinScrollBar(AuctionatorScrollFrame.ScrollBar)
+	end
+	if Atr_Hlist_ScrollFrame and Atr_Hlist_ScrollFrame.ScrollBar then
+		LEB:SkinScrollBar(Atr_Hlist_ScrollFrame.ScrollBar)
+	end
+	if Atr_SellBrowser and Atr_SellBrowser.ScrollBar then
+		LEB:SkinScrollBar(Atr_SellBrowser.ScrollBar)
+	end
+
+	-- DropDowns
+	if Atr_DropDown1 then LEB:SkinDropDown(Atr_DropDown1, 155) end
+	if Atr_DropDownSL then LEB:SkinDropDown(Atr_DropDownSL, 155) end
+	if Atr_Duration then LEB:SkinDropDown(Atr_Duration, 110) end
+	if Atr_ASDD_Class then LEB:SkinDropDown(Atr_ASDD_Class, 160) end
+	if Atr_ASDD_Subclass then LEB:SkinDropDown(Atr_ASDD_Subclass, 160) end
 end
 
 ----------------------------------------------------------------------
