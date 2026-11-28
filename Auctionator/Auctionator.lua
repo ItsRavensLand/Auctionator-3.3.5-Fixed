@@ -5057,7 +5057,7 @@ local LibElvBridge = _G.LibElvBridge
 		or (addonTable and addonTable.LibElvBridge)
 		or (LibStub and LibStub:GetLibrary('LibElvBridge-1.0', true))
 		or {}
-local LEB = LibElvBridge
+local LEB = LibStub and LibStub("LibElvBridge-1.0", true) or _G.LibElvBridge
 
 ----------------------------------------------------------------------
 -- Atr_Mask: dynamically anchored to AuctionFrame (no hardcoded screen offsets)
@@ -5319,6 +5319,9 @@ end
 -- LibElvBridge skin application on Auctionator frames
 ----------------------------------------------------------------------
 local Atr_ApplyLibElvBridgeSkins = function()
+	local leb = LibStub and LibStub("LibElvBridge-1.0", true) or _G.LibElvBridge
+	if not leb or type(leb.SkinFrame) ~= "function" then return end
+	local LEB = leb
 	if type(LEB) ~= 'table' then
 		return
 		end

@@ -17,6 +17,7 @@ Locales\esES.lua
 
 zcUtils.lua
 
+Libs\LibElvBridge\LibElvBridge.lua
 Auctionator.lua
 AuctionatorShop.lua
 
