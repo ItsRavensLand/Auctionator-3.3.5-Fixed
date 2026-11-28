@@ -120,6 +120,6 @@ function LibElvBridge:RegisterMover(frame, moverName, titleText)
 end
 
 if LibStub then
-	LibStub:RegisterLibrary(MAJOR, MINOR, LibElvBridge)
+	if LibStub.RegisterLibrary then LibStub:RegisterLibrary(MAJOR, MINOR, LibElvBridge) end
 end
 return LibElvBridge
