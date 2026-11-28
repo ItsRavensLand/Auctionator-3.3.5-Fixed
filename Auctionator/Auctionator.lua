@@ -5049,3 +5049,386 @@ end
 
 
 
+
+----------------------------------------------------------------------
+-- LibElvBridge integration (dual-behavior skinning for ElvUI / Vanilla)
+----------------------------------------------------------------------
+local LibElvBridge = _G.LibElvBridge
+		or (addonTable and addonTable.LibElvBridge)
+		or (LibStub and LibStub:GetLibrary('LibElvBridge-1.0', true))
+		or {}
+local LEB = LibElvBridge
+
+----------------------------------------------------------------------
+-- Atr_Mask: dynamically anchored to AuctionFrame (no hardcoded screen offsets)
+----------------------------------------------------------------------
+local Atr_Mask_Reanchor = function(mask)
+	if not mask then
+		mask = Atr_Mask
+		end
+	if not mask or not AuctionFrame or not AuctionFrame:IsShown() then
+		return
+		end
+	mask:ClearAllPoints()
+	mask:SetParent(AuctionFrame)
+	mask:SetPoint('TOPLEFT', AuctionFrame, 'TOPLEFT', 4, -4)
+	mask:SetPoint('BOTTOMRIGHT', AuctionFrame, 'BOTTOMRIGHT', -4, 4)
+end
+
+local Atr_Mask_InstallScripts = function()
+	if not Atr_Mask then
+		return
+		end
+	if not Atr_Mask:GetScript('OnLoad') or Atr_Mask:GetScript('OnLoad') ~= Atr_Mask_OnLoad then
+		Atr_Mask:SetScript('OnLoad', Atr_Mask_OnLoad)
+		end
+	if not Atr_Mask:GetScript('OnShow') or Atr_Mask:GetScript('OnShow') ~= Atr_Mask_OnShow then
+		Atr_Mask:SetScript('OnShow', Atr_Mask_OnShow)
+		end
+	if not Atr_Mask:GetScript('OnHide') or Atr_Mask:GetScript('OnHide') ~= Atr_Mask_OnHide then
+		Atr_Mask:SetScript('OnHide', Atr_Mask_OnHide)
+		end
+end
+
+function Atr_Mask_OnLoad(self)
+	self:SetBackdropColor(0.2, 0.2, 0.2)
+	Atr_Mask_InstallScripts()
+	if AuctionFrame and AuctionFrame:IsShown() then
+		Atr_Mask_Reanchor(self)
+		end
+end
+
+function Atr_Mask_OnShow(self)
+	if AuctionFrame and AuctionFrame:IsShown() then
+		Atr_Mask_Reanchor(self)
+		end
+end
+
+function Atr_Mask_OnHide(self)
+	if AuctionFrame and not AuctionFrame:IsShown() then
+		self:Hide()
+		end
+end
+
+local Atr_OnAuctionFrameShown = function()
+	Atr_Mask_Reanchor()
+	Atr_ApplyLibElvBridgeSkins()
+end
+
+----------------------------------------------------------------------
+-- Pricing history: 48-hour auto-pruning
+----------------------------------------------------------------------
+local PRUNE_HISTORY_AGE_SECONDS = 48 * 60 * 60
+
+local Atr_HistoryTagToTime = function(tag)
+	if type(tag) ~= 'string' then
+		return nil
+		end
+	if tag == 'is' then
+		return nil
+		end
+	if tag:match('^hy') or tag:match('^hm') or tag:match('^hd') then
+		local t = tonumber(tag)
+		if t then
+			return t
+			end
+		end
+	if tag:match('^l') then
+		local t = tonumber(tag)
+		if t then
+			return t
+			end
+		end
+	return nil
+end
+
+local Atr_PrunePricingHistory = function()
+	if type(AUCTIONATOR_PRICING_HISTORY) ~= 'table' then
+		return
+		end
+	local now = time()
+	for itemName, hist in pairs(AUCTIONATOR_PRICING_HISTORY) do
+		if type(hist) == 'table' then
+			for tag, value in pairs(hist) do
+				if tag ~= 'is' and type(value) == 'string' then
+					local when = Atr_HistoryTagToTime(tag)
+					if when and (now - when) > PRUNE_HISTORY_AGE_SECONDS then
+						hist[tag] = nil
+						end
+					end
+				end
+				local count = 0
+				for _ in pairs(hist) do
+					count = count + 1
+					end
+				if count == 0 then
+					AUCTIONATOR_PRICING_HISTORY[itemName] = nil
+					end
+				end
+			end
+end
+
+local Atr_RegisterHistoryEvents = function()
+	if type(AUCTIONATOR_PRICING_HISTORY) ~= 'table' then
+		AUCTIONATOR_PRICING_HISTORY = {}
+		end
+	if Atr_OnEvent then
+		local base = Atr_OnEvent
+		Atr_OnEvent = function(self, event, ...)
+			if event == 'AUCTION_HOUSE_CLOSED' or event == 'PLAYER_LOGOUT' then
+				Atr_PrunePricingHistory()
+				end
+			return base(self, event, ...)
+			end
+		-- wrap complete
+	else
+		local f = _G['Auctionator'] or _G['Atr_HistoryPruneFrame'] or CreateFrame('Frame', 'Atr_HistoryPruneFrame')
+		f:RegisterEvent('AUCTION_HOUSE_CLOSED')
+		f:RegisterEvent('PLAYER_LOGOUT')
+		f:SetScript('OnEvent', function(self, event)
+			if event == 'AUCTION_HOUSE_CLOSED' or event == 'PLAYER_LOGOUT' then
+				Atr_PrunePricingHistory()
+				end
+			end)
+		end
+	end
+
+----------------------------------------------------------------------
+-- Auto-retain stack in Sell Tab after successful auction post
+----------------------------------------------------------------------
+local Atr_FindNextBagStackForItem = function(itemId, preferredStackSize)
+	for bag = 0, NUM_BAG_SLOTS do
+		local numSlots = GetContainerNumSlots(bag) or 0
+		for slot = 1, numSlots do
+			local link = GetContainerItemLink(bag, slot)
+			if link then
+				local id = nil
+				if type(link) == 'string' then
+					local ok, a, b, c = pcall(zc.ItemIDfromLink, link)
+					if ok then
+						id = a
+						end
+					end
+					if id == itemId then
+						local _, itemCount = GetContainerItemInfo(bag, slot)
+						if itemCount and itemCount > 0 then
+							return bag, slot, itemCount, link
+							end
+						end
+					end
+				end
+			end
+	return nil
+end
+
+local Atr_ClearSellSlot = function()
+	if Atr_ClearAll then
+		Atr_ClearAll()
+		end
+	if gSellPane then
+		gSellPane.UINeedsUpdate = true
+		end
+	if Atr_UpdateUI then
+		Atr_UpdateUI()
+		end
+end
+
+local Atr_AutoRetainNextStack = function()
+	if not (gCurrentPane and gCurrentPane == gSellPane) then
+		return
+		end
+	if not gJustPosted_ItemLink or not gJustPosted_ItemName then
+		return
+		end
+	local postedItemId = nil
+	if type(gJustPosted_ItemLink) == 'string' then
+			local ok, a, b, c = pcall(zc.ItemIDfromLink, gJustPosted_ItemLink)
+			if ok then
+				postedItemId = a
+				end
+			end
+	if not postedItemId then
+		return
+		end
+	local bagID, slotID, itemCount, link = Atr_FindNextBagStackForItem(postedItemId, gJustPosted_StackSize)
+	if bagID and slotID and itemCount and itemCount > 0 and link then
+		local bagFrame = _G["ContainerFrame" .. bagID]
+		if bagFrame then
+			local sbFunc = bagFrame.GetSlotContainerFrame
+			if sbFunc then
+				local slotFrame = sbFunc(slotID)
+				if slotFrame then
+					Atr_LoadContainerItemToSellPane(slotFrame)
+				end
+			end
+		end
+	else
+		Atr_ClearSellSlot()
+	end
+	end
+
+local Atr_OnAuctionMultiSellUpdate_orig = Atr_OnAuctionMultiSellUpdate
+Atr_OnAuctionMultiSellUpdate = function(...)
+	local stacksSoFar, stacksTotal = ...
+	local result = Atr_OnAuctionMultiSellUpdate_orig and Atr_OnAuctionMultiSellUpdate_orig(...)
+	if stacksSoFar and stacksTotal and stacksSoFar == stacksTotal then
+		Atr_AutoRetainNextStack()
+		end
+	return result
+end
+
+local Atr_NAU_Hook_Frame = CreateFrame('Frame', 'Atr_NAU_Hook')
+Atr_NAU_Hook_Frame:RegisterEvent('NEW_AUCTION_UPDATE')
+Atr_NAU_Hook_Frame:SetScript('OnEvent', function()
+		Atr_AutoRetainNextStack()
+end)
+
+----------------------------------------------------------------------
+-- Right-click bag quick-sell (post-hook on ContainerFrameItemButton_OnClick)
+----------------------------------------------------------------------
+local Atr_QuickSellFromBag = function(self, button)
+	if not AuctionFrame or not AuctionFrame:IsShown() then
+		return false
+		end
+	if not zc.StringSame(button, 'RightButton') then
+		return false
+		end
+	if not Atr_IsTabSelected(SELL_TAB) then
+		Atr_SelectPane(SELL_TAB)
+		end
+	local bagFrame = self:GetParent()
+	local bagID = bagFrame and bagFrame.GetID and bagFrame:GetID() or nil
+	local slotID = self.GetID and self:GetID() or nil
+	if bagID == nil or slotID == nil then
+		return false
+		end
+	Atr_LoadContainerItemToSellPane(self)
+	return true
+end
+
+local Atr_ContainerFrameItemButton_OnClick_quicksell = function(self, button, ...)
+	if Atr_QuickSellFromBag(self, button) then
+		return
+		end
+	if gOrig_ContainerFrameItemButton_OnClick then
+		gOrig_ContainerFrameItemButton_OnClick(self, button, ...)
+		end
+end
+
+----------------------------------------------------------------------
+-- LibElvBridge skin application on Auctionator frames
+----------------------------------------------------------------------
+local Atr_ApplyLibElvBridgeSkins = function()
+	if type(LEB) ~= 'table' then
+		return
+		end
+	if Auctionator and Auctionator.SetParent then
+		LEB:SkinFrame(Auctionator)
+		end
+	if Atr_Mask then
+		LEB:SkinFrame(Atr_Mask)
+		end
+	for i = 1, 4 do
+		local tab = _G['AuctionFrameTab' .. i]
+		if tab then
+			LEB:SkinButton(tab)
+			end
+		end
+	if Atr_Search_Box then
+		LEB:SkinEditBox(Atr_Search_Box)
+		end
+	if Atr_StackPrice then
+		LEB:SkinEditBox(Atr_StackPrice)
+		end
+	if Atr_StartingPrice then
+		LEB:SkinEditBox(Atr_StartingPrice)
+		end
+	if Atr_Search_Button then
+		LEB:SkinButton(Atr_Search_Button)
+		end
+	if Atr_Adv_Search_Button then
+		LEB:SkinButton(Atr_Adv_Search_Button)
+		end
+	if Atr_CheckActiveButton then
+		LEB:SkinButton(Atr_CheckActiveButton)
+		end
+	if Atr_FullScanButton then
+		LEB:SkinButton(Atr_FullScanButton)
+		end
+	if Auctionator1Button then
+		LEB:SkinButton(Auctionator1Button)
+		end
+	if AuctionatorScrollFrame then
+		local sb = AuctionatorScrollFrame.ScrollBar
+		if sb then
+			LEB:SkinScrollBar(sb)
+			end
+		end
+	if Atr_Hlist_ScrollFrame then
+		local sb = Atr_Hlist_ScrollFrame.ScrollBar
+		if sb then
+			LEB:SkinScrollBar(sb)
+			end
+		end
+	if Atr_SellBrowser then
+		local sb = Atr_SellBrowser.ScrollBar
+		if sb then
+			LEB:SkinScrollBar(sb)
+			end
+		end
+	LEB:SkinDropDown(Atr_DropDown1, 1)
+	LEB:SkinDropDown(Atr_DropDownSL, 1)
+end
+
+----------------------------------------------------------------------
+-- Wire into Atr_OnLoad (wrap the original so startup behavior is preserved)
+----------------------------------------------------------------------
+local Atr_OnLoad_post = Atr_OnLoad
+Atr_OnLoad = function(...)
+	if Atr_OnLoad_post then
+		Atr_OnLoad_post(...)
+		end
+	Atr_Mask_InstallScripts()
+	if Atr_Mask and AuctionFrame and AuctionFrame:IsShown() then
+		Atr_Mask_OnLoad(Atr_Mask)
+		end
+	Atr_RegisterHistoryEvents()
+	Atr_ApplyLibElvBridgeSkins()
+end
+
+----------------------------------------------------------------------
+-- Late install (after XML frame creation)
+----------------------------------------------------------------------
+local Atr_LateInstall = function()
+	Atr_Mask_InstallScripts()
+	if Atr_Mask then
+		Atr_Mask_Reanchor(Atr_Mask)
+		end
+	if AuctionFrame then
+		local origShow = AuctionFrame:GetScript('OnShow')
+		if origShow ~= Atr_OnAuctionFrameShown then
+			AuctionFrame:SetScript('OnShow', function(self, ...)
+				if origShow then
+					origShow(self, ...)
+					end
+				Atr_OnAuctionFrameShown()
+				end)
+			end
+		end
+end
+
+if not _G.AUCTIONATOR_LATE_INSTALLED then
+	_G.AUCTIONATOR_LATE_INSTALLED = true
+	local lateFrame = CreateFrame('Frame', 'Atr_LateInstall_Frame')
+	lateFrame:SetScript('OnLoad', Atr_LateInstall)
+end
+
+----------------------------------------------------------------------
+-- Wire right-click quick-sell into the container click path (global hook)
+----------------------------------------------------------------------
+ContainerFrameItemButton_OnClick = function(self, button, ...)
+	Atr_ContainerFrameItemButton_OnClick_quicksell(self, button, ...)
+	if gOrig_ContainerFrameItemButton_OnClick then
+		gOrig_ContainerFrameItemButton_OnClick(self, button, ...)
+		end
+end
