@@ -50,6 +50,14 @@ function Atr_ClearBuyState()
 
 end
 
+-----------------------------------------
+
+function Atr_Buy_IsActive()
+
+	return (gBuyState ~= ATR_BUY_NULL);
+
+end
+
 
 -----------------------------------------
 
@@ -136,7 +144,9 @@ zc.md ("Queuing query for page ", page);
 	gBuyState = ATR_BUY_WAITING_FOR_AH_CAN_SEND;
 	gAtr_Buy_Waiting_Start = time();
 
---	Atr_Buy_SendQuery();		-- give it a shot
+	if (AUCTIONATOR_FAST_SCAN ~= 0 and CanSendAuctionQuery()) then
+		Atr_Buy_SendQuery();
+	end
 end
 
 -----------------------------------------

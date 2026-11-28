@@ -118,6 +118,15 @@ function Atr_BuildHints (itemName)
 		end
 	end
 
+	-- Vendor price fallback (3x vendor sell price)
+	if (AUCTIONATOR_FALLBACK_VENDOR ~= 0) then
+		local _, _, _, _, _, _, _, _, _, _, itemSellPrice = GetItemInfo (itemLink or itemName);
+		if (itemSellPrice and itemSellPrice > 0) then
+			local mult = 3;
+			Atr_AppendHint (results, itemSellPrice * mult, string.format(ZT("vendor price (%dx)"), mult));
+		end
+	end
+
 	return results;
 
 end

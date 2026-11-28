@@ -92,6 +92,8 @@ AUCTIONATOR_D_TIPS			= 1;
 AUCTIONATOR_SHIFT_TIPS		= 1;
 AUCTIONATOR_DE_DETAILS_TIPS	= 4;		-- off by default
 AUCTIONATOR_DEFTAB			= 1;
+AUCTIONATOR_FAST_SCAN		= 1;
+AUCTIONATOR_FALLBACK_VENDOR	= 1;
 
 AUCTIONATOR_OPEN_FIRST		= 0;	-- obsolete - just needed for migration
 AUCTIONATOR_OPEN_BUY		= 0;	-- obsolete - just needed for migration
@@ -652,6 +654,14 @@ function Atr_OnLoad()
 
 	if (AUCTIONATOR_SCAN_MINLEVEL == nil) then
 		AUCTIONATOR_SCAN_MINLEVEL = 1;			-- poor (all) items
+	end
+
+	if (AUCTIONATOR_FAST_SCAN == nil) then
+		AUCTIONATOR_FAST_SCAN = 1;
+	end
+
+	if (AUCTIONATOR_FALLBACK_VENDOR == nil) then
+		AUCTIONATOR_FALLBACK_VENDOR = 1;
 	end
 
 	if (AUCTIONATOR_SHOW_TIPS == 0) then		-- migrate old option to new ones
@@ -1942,6 +1952,10 @@ function Atr_OnAuctionUpdate ()
 			if (done) then
 				gCurrentPane.activeSearch:Finish();
 				Atr_OnSearchComplete ();
+			else
+				if (AUCTIONATOR_FAST_SCAN ~= 0 and CanSendAuctionQuery()) then
+					gCurrentPane.activeSearch:Continue();
+				end
 			end
 		end
 	end
@@ -2052,7 +2066,15 @@ end
 function Atr_SetMessage (msg)
 	Atr_HideElems (recommendElements);
 
-	if (gCurrentPane.activeSearch.searchText) then
+	if (msg == nil or msg == "") then
+		if (AuctionatorMessageFrame) then
+			AuctionatorMessageFrame:Hide();
+			AuctionatorMessage2Frame:Hide();
+		end
+		return;
+	end
+
+	if (gCurrentPane and gCurrentPane.activeSearch and gCurrentPane.activeSearch.searchText and gCurrentPane.activeSearch.searchText ~= "") then
 
 		Atr_ShowItemNameAndTexture (gCurrentPane.activeSearch.searchText);
 
@@ -2748,16 +2770,25 @@ function Atr_OnUpdate(self, elapsed)
 
     gAtr_ptime = gAtr_ptime and gAtr_ptime + elapsed or 0;
 
+    local buyActive = (Atr_Buy_IsActive and Atr_Buy_IsActive());
+    local activeWork = searchActive or buyActive;
+
     -- Only tick background tasks when the AH UI is visible or a search is active
-    if ((AuctionFrame and AuctionFrame:IsShown()) or searchActive) then
-        if (zc.periodic(self, "dcq_lastUpdate", 0.1, elapsed)) then -- Increased from 0.05 to 0.1
+    if ((AuctionFrame and AuctionFrame:IsShown()) or activeWork) then
+        if (zc.periodic(self, "dcq_lastUpdate", 0.1, elapsed)) then
             zc.CheckDeferredCall();
         end
         -- Avoid tooltip cache warmup while on taxi to prevent hitches
-        if (gAtr_dustCacheIndex > 0 and (not (UnitOnTaxi and UnitOnTaxi("player"))) and zc.periodic(self, "dust_lastUpdate", 0.2, elapsed)) then -- Increased from 0.1 to 0.2
+        if (gAtr_dustCacheIndex > 0 and (not (UnitOnTaxi and UnitOnTaxi("player"))) and zc.periodic(self, "dust_lastUpdate", 0.2, elapsed)) then
             Atr_GetNextDustIntoCache();
         end
-        if (zc.periodic(self, "idle_lastUpdate", 0.4, elapsed)) then -- Increased from 0.2 to 0.4
+        local idleInterval = 0.2;
+        if (activeWork and AUCTIONATOR_FAST_SCAN ~= 0) then
+            idleInterval = 0.05;
+        elseif (activeWork) then
+            idleInterval = 0.15;
+        end
+        if (zc.periodic(self, "idle_lastUpdate", idleInterval, elapsed)) then
             Atr_Idle(self, elapsed);
         end
     end
@@ -2951,6 +2982,9 @@ function Atr_UpdateUI ()
 
 		if (Atr_ShowingSearchSummary()) then
 			Atr_ShowSearchSummary();
+			if (gCurrentPane.activeSearch:NumScans() == 0 and gCurrentPane:GetProcessingState() == KM_NULL_STATE) then
+				Atr_SetMessage (ZT("No current auctions found"));
+			end
 		elseif (gCurrentPane:ShowCurrent()) then
 			PanelTemplates_SetTab(Atr_ListTabs, 1);
 			Atr_ShowCurrentAuctions();
@@ -2987,6 +3021,20 @@ function Atr_UpdateUI ()
 
 				if (gCurrentPane.activeSearch.searchText == "") then
 					Atr_SetMessage (ZT("Select an item from the list on the left\n or type a search term above to start a scan."));
+				elseif (gCurrentPane:GetProcessingState() == KM_NULL_STATE) then
+					local scn = gCurrentPane.activeScan;
+					if (scn == nil or scn:IsNil() or #scn.sortedData == 0) then
+						local searchName = gCurrentPane.activeSearch.searchText or "";
+						local recentPrice = Atr_GetMostRecentSale(searchName);
+						local scanPrice = (gAtr_ScanDB and gAtr_ScanDB[searchName]);
+						local fallback = recentPrice or scanPrice;
+
+						if (fallback and fallback > 0) then
+							Atr_SetMessage (string.format(ZT("No current auctions found for %s.\n\nLast recorded price: %s"), searchName, zc.priceToMoneyString(fallback)));
+						else
+							Atr_SetMessage (string.format(ZT("No current auctions found for %s."), searchName));
+						end
+					end
 				end
 			end
 

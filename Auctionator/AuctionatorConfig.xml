@@ -599,6 +599,20 @@
 					<OnLeave>	GameTooltip:Hide();		</OnLeave>
 				</Scripts>
 			</Frame>
+
+			<Frame name="Atr_ScanOption_FastScan" inherits="Atr_SingleOptionTemplate">
+				<Anchors><Anchor point="TOP"><Offset><AbsDimension y="-105"/></Offset></Anchor></Anchors>
+				<Scripts>
+					<OnLoad>	Atr_ScanOption_FastScan_CB_Text:SetText (ZT("High-speed scan query pacing"));	</OnLoad>
+				</Scripts>
+			</Frame>
+
+			<Frame name="Atr_ScanOption_VendorFallback" inherits="Atr_SingleOptionTemplate">
+				<Anchors><Anchor point="TOP"><Offset><AbsDimension y="-140"/></Offset></Anchor></Anchors>
+				<Scripts>
+					<OnLoad>	Atr_ScanOption_VendorFallback_CB_Text:SetText (ZT("Use 3x vendor price fallback when no auctions exist"));	</OnLoad>
+				</Scripts>
+			</Frame>
 		</Frames>
 		
 	</Frame>

@@ -641,6 +641,14 @@ function Atr_ShowOptionTooltip (elem)
 		text = ZT("If this option is checked, every time you initiate a new auction the auction duration will be reset to the default duration you've selected.");
 	end
 
+	if (zc.StringContains (name, "FastScan")) then
+		text = ZT("Increases background auction query frequency for significantly faster search results and page transitions on compatible servers.");
+	end
+
+	if (zc.StringContains (name, "VendorFallback")) then
+		text = ZT("When creating auctions for items with no current auctions or historical price data, automatically recommends a starting buyout of 3x the vendor sell price.");
+	end
+
 	if (text) then
 		local titleFrame = _G[name.."_CB_Text"] or _G[name.."_Text"];
 
@@ -660,17 +668,25 @@ function Atr_SetupScanningConfigFrame ()
 
 	UIDropDownMenu_Initialize(Atr_scanLevelDD, Atr_scanLevelDD_Initialize);
 	UIDropDownMenu_SetSelectedValue(Atr_scanLevelDD, AUCTIONATOR_SCAN_MINLEVEL);
+
+	if (AUCTIONATOR_FAST_SCAN == nil) then AUCTIONATOR_FAST_SCAN = 1; end
+	if (AUCTIONATOR_FALLBACK_VENDOR == nil) then AUCTIONATOR_FALLBACK_VENDOR = 1; end
+
+	Atr_ScanOption_FastScan_CB:SetChecked (zc.NumToBool(AUCTIONATOR_FAST_SCAN));
+	Atr_ScanOption_VendorFallback_CB:SetChecked (zc.NumToBool(AUCTIONATOR_FALLBACK_VENDOR));
 end
 
 -----------------------------------------
 
 function Atr_ScanningOptionsFrame_Save()
 
-	local origValues = zc.msg_str (AUCTIONATOR_SCAN_MINLEVEL);
+	local origValues = zc.msg_str (AUCTIONATOR_SCAN_MINLEVEL, AUCTIONATOR_FAST_SCAN, AUCTIONATOR_FALLBACK_VENDOR);
 
-	AUCTIONATOR_SCAN_MINLEVEL = UIDropDownMenu_GetSelectedValue(Atr_scanLevelDD);
+	AUCTIONATOR_SCAN_MINLEVEL		= UIDropDownMenu_GetSelectedValue(Atr_scanLevelDD);
+	AUCTIONATOR_FAST_SCAN			= zc.BoolToNum(Atr_ScanOption_FastScan_CB:GetChecked ());
+	AUCTIONATOR_FALLBACK_VENDOR		= zc.BoolToNum(Atr_ScanOption_VendorFallback_CB:GetChecked ());
 
-	local newValues = zc.msg_str (AUCTIONATOR_SCAN_MINLEVEL);
+	local newValues = zc.msg_str (AUCTIONATOR_SCAN_MINLEVEL, AUCTIONATOR_FAST_SCAN, AUCTIONATOR_FALLBACK_VENDOR);
 
 	if (origValues ~= newValues) then
 		zc.msg_atr (ZT("scanning options saved"));
