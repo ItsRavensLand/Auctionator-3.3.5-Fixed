@@ -1913,69 +1913,44 @@ function Atr_FindItemInBags (theItemName, theItemLink)
 	return nil, nil, 0;
 end
 
-function Atr_OnAuctionCreated_Callback ()
-	if (not gAtr_Retain_Active or not Atr_IsTabSelected(SELL_TAB)) then
-		return;
+function Atr_ClearSellControls ()
+	gAtr_Retain_Active = false;
+	gAtr_AwaitingCreation = false;
+	gAtr_RepopulatingItem = false;
+	gJustPosted_ItemName = nil;
+	gPrevSellItemLink = nil;
+
+	if (ClickAuctionSellItemButton) then
+		ClearCursor();
+		ClickAuctionSellItemButton();
+		ClearCursor();
 	end
 
-	local itemName = gAtr_Retain_ItemName;
-	local itemLink = gAtr_Retain_ItemLink;
+	Atr_ClearAll();
+	Atr_SetTextureButton ("Atr_SellControls_Tex", 0, nil);
+	Atr_SellControls_TexName:SetText ("");
+	if (Atr_SetSellWarning) then Atr_SetSellWarning(nil); end
+	MoneyInputFrame_SetCopper (Atr_StackPrice, 0);
+	MoneyInputFrame_SetCopper (Atr_StartingPrice, 0);
+	if (Atr_ItemPrice) then MoneyInputFrame_SetCopper (Atr_ItemPrice, 0); end
+	if (Atr_Batch_NumAuctions) then Atr_Batch_NumAuctions:SetText (""); end
+	if (Atr_SetStackSize) then Atr_SetStackSize (""); end
+	if (Atr_Batch_MaxAuctions_Text) then Atr_Batch_MaxAuctions_Text:SetText (""); end
+	if (Atr_Batch_MaxStacksize_Text) then Atr_Batch_MaxStacksize_Text:SetText (""); end
+	if (Atr_CreateAuctionButton) then Atr_CreateAuctionButton:Disable(); end
+	if (Atr_Batch_SwapButton) then Atr_Batch_SwapButton:Disable(); end
 
-	if (not itemName and not itemLink) then
-		gAtr_Retain_Active = false;
-		gAtr_AwaitingCreation = false;
-		return;
-	end
-
-	local remaining = Atr_GetNumItemInBagsByID (itemName, itemLink);
-
-	if (remaining <= 0) then
-		-- Only clear the slot if the bag count for that item reaches zero
-		gAtr_Retain_Active = false;
-		gAtr_AwaitingCreation = false;
-		gAtr_RepopulatingItem = false;
-		gJustPosted_ItemName = nil;
-		Atr_ClearAll();
-		Atr_SetTextureButton ("Atr_SellControls_Tex", 0, nil);
-		Atr_SellControls_TexName:SetText ("");
-		if (Atr_SetSellWarning) then Atr_SetSellWarning(nil); end
-		MoneyInputFrame_SetCopper (Atr_StackPrice, 0);
-		MoneyInputFrame_SetCopper (Atr_StartingPrice, 0);
-		if (Atr_ItemPrice) then MoneyInputFrame_SetCopper (Atr_ItemPrice, 0); end
+	if (gSellPane) then
 		gSellPane.totalItems = 0;
-		if (gSellPane) then gSellPane.UINeedsUpdate = true; end
-		Atr_UpdateUI();
-		return;
+		gSellPane.UINeedsUpdate = true;
 	end
 
-	-- Remaining items exist: keep populated with same item, price and stack size
-	local bagID, slotID, count = Atr_FindItemInBags (itemName, itemLink);
+	Atr_SetMessage (ZT("Drag an item you want to sell to this area."));
+	Atr_UpdateUI();
+end
 
-	if (bagID and slotID) then
-		gAtr_AwaitingCreation = false;
-		gAtr_RepopulatingItem = true;
-
-		PickupContainerItem (bagID, slotID);
-		local infoType = GetCursorInfo();
-		if (infoType == "item") then
-			Atr_ClickAuctionSellItemButton ();
-			ClearCursor();
-		else
-			ClearCursor();
-			zc.AddDeferredCall (0.1, Atr_OnAuctionCreated_Callback);
-			return;
-		end
-
-		if (Atr_SellControls) then Atr_SellControls:Show(); end
-		if (Atr_SellBrowser) then Atr_SellBrowser:Hide(); end
-		if (Atr_SellBrowser_Toggle) then Atr_SellBrowser_Toggle:SetText("Inventory"); end
-
-		if (gSellPane) then gSellPane.UINeedsUpdate = true; end
-		Atr_UpdateUI();
-	else
-		-- Bag slot might be locked while transaction settles; retry in 0.1s
-		zc.AddDeferredCall (0.1, Atr_OnAuctionCreated_Callback);
-	end
+function Atr_OnAuctionCreated_Callback ()
+	Atr_ClearSellControls();
 end
 
 ------------------------------------------
@@ -2250,9 +2225,7 @@ function auctionator_ChatFrame_OnEvent(self, event, ...)
 
 	if (event == "CHAT_MSG_SYSTEM") then
 		if (msg == ERR_AUCTION_STARTED) then		-- absorb the Auction Created message
-			if (gAtr_Retain_Active and gAtr_AwaitingCreation) then
-				Atr_OnAuctionCreated_Callback();
-			end
+			Atr_ClearSellControls();
 			return;
 		end
 		if (msg == ERR_AUCTION_REMOVED) then		-- absorb the Auction Cancelled message
@@ -4547,6 +4520,24 @@ end
 function Atr_UpdateUI_SellPane (needsUpdate)
 
 	local auctionItemName = GetAuctionSellItemInfo();
+
+	if (auctionItemName == nil or auctionItemName == "") then
+		Atr_CreateAuctionButton:Disable();
+		if (Atr_Batch_SwapButton) then Atr_Batch_SwapButton:Disable(); end
+		MoneyInputFrame_SetCopper (Atr_StackPrice, 0);
+		MoneyInputFrame_SetCopper (Atr_StartingPrice, 0);
+		if (Atr_ItemPrice) then MoneyInputFrame_SetCopper (Atr_ItemPrice, 0); end
+		Atr_Batch_NumAuctions:SetText ("");
+		Atr_SetStackSize ("");
+		Atr_Batch_MaxAuctions_Text:SetText ("");
+		Atr_Batch_MaxStacksize_Text:SetText ("");
+		Atr_Batch_Stacksize_Text:SetText (ZT("stacks of"));
+		Atr_SetTextureButton ("Atr_SellControls_Tex", 0, nil);
+		Atr_SellControls_TexName:SetText ("");
+		if (Atr_SetSellWarning) then Atr_SetSellWarning(nil); end
+		Atr_SetMessage (ZT("Drag an item you want to sell to this area."));
+		return;
+	end
 
 	if (needsUpdate) then
 
