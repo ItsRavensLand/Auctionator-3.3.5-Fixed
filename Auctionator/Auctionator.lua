@@ -2,77 +2,188 @@
 AuctionatorVersion = "???";		-- set from toc upon loading
 AuctionatorAuthor  = "Zirco";
 
+local AuctionatorLoaded = false;
 local AuctionatorInited = false;
-local _, addonTable = ...;
+local addonName, addonTable = ...; 
 local zc = addonTable.zc;
 
 gAtrZC = addonTable.zc;		-- share with AuctionatorDev
 
--- Compatibility shims for FauxScrollFrame APIs so scrolling works even without a ScrollBar.
--- IMPORTANT: Do NOT override Blizzard's globals if they already exist; only supply fallbacks
--- on clients that are missing them to avoid breaking other parts of the UI.
+-- FauxScrollFrame robust scroll management
 local _atr_orig_FauxScrollFrame_Update = _G.FauxScrollFrame_Update
 local _atr_orig_FauxScrollFrame_GetOffset = _G.FauxScrollFrame_GetOffset
 local _atr_orig_FauxScrollFrame_SetOffset = _G.FauxScrollFrame_SetOffset
 
-if not _atr_orig_FauxScrollFrame_Update then
-  function FauxScrollFrame_Update(frame, numItems, numToDisplay, valueStep)
-    -- No Blizzard implementation exists; provide a minimal compatible fallback
-    if not frame then return end
-    frame._atr_valueStep = valueStep or frame._atr_valueStep or 16
-    frame._atr_numItems = numItems or frame._atr_numItems or 0
-    frame._atr_numToDisplay = numToDisplay or frame._atr_numToDisplay or 0
-    frame._atr_maxOffsetRows = math.max(0, (frame._atr_numItems or 0) - (frame._atr_numToDisplay or 0))
-    local current = rawget(frame, "_atr_offsetRows")
-    current = math.max(0, math.min(frame._atr_maxOffsetRows or 0, tonumber(current) or 0))
-    frame._atr_offsetRows = current
-  end
-end
-
-if not _atr_orig_FauxScrollFrame_GetOffset then
-  function FauxScrollFrame_GetOffset(frame)
-    return frame and frame._atr_offsetRows or 0
-  end
-end
-
-if not _atr_orig_FauxScrollFrame_SetOffset then
-  function FauxScrollFrame_SetOffset(frame, offsetRows)
+-- Always wrap or provide FauxScrollFrame_SetOffset to enforce [0, maxOffset] bounds
+function FauxScrollFrame_SetOffset(frame, offsetRows)
     if not frame then return end
     local rows = math.max(0, math.floor(tonumber(offsetRows) or 0))
-    local maxRows = frame._atr_maxOffsetRows or 0
-    if maxRows then rows = math.min(rows, maxRows) end
+    local maxRows = frame._atr_maxOffsetRows
+    if maxRows and maxRows >= 0 then
+        rows = math.min(rows, maxRows)
+    end
+    frame.offset = rows
     frame._atr_offsetRows = rows
-    if frame.ScrollBar and frame.ScrollBar.SetValue then
-      local step = frame._atr_valueStep or 16
-      frame.ScrollBar:SetValue(rows * step)
+    if _atr_orig_FauxScrollFrame_SetOffset and _atr_orig_FauxScrollFrame_SetOffset ~= FauxScrollFrame_SetOffset then
+        _atr_orig_FauxScrollFrame_SetOffset(frame, rows)
     end
-  end
-end
-
--- Mouse wheel fallback: adjust row offset directly when Blizzard handler is missing
-if not _G.FauxScrollFrame_OnMouseWheel then
-  function FauxScrollFrame_OnMouseWheel(self, delta, _lineHeight, updateFunc)
-    if not self then return end
-    local rowsDelta = (delta and delta > 0) and -1 or 1
-    local current = (FauxScrollFrame_GetOffset(self) or 0)
-    FauxScrollFrame_SetOffset(self, current + rowsDelta)
-    if type(updateFunc) == "function" then
-      updateFunc()
+    local scrollBar = _G[frame:GetName().."ScrollBar"] or frame.ScrollBar
+    if scrollBar and scrollBar.SetValue then
+        local step = frame._atr_valueStep or 16
+        local minVal, maxVal = 0, 0
+        if scrollBar.GetMinMaxValues then
+            minVal, maxVal = scrollBar:GetMinMaxValues()
+            minVal = minVal or 0
+            maxVal = maxVal or 0
+        end
+        local targetVal = rows * step
+        if maxVal > minVal then
+            targetVal = math.max(minVal, math.min(maxVal, targetVal))
+        else
+            targetVal = 0
+        end
+        if scrollBar:GetValue() ~= targetVal then
+            scrollBar:SetValue(targetVal)
+        end
     end
-  end
 end
+_G.FauxScrollFrame_SetOffset = FauxScrollFrame_SetOffset
 
--- Vertical scroll fallback: convert pixel offset to row offset and update
-if not _G.FauxScrollFrame_OnVerticalScroll then
-  function FauxScrollFrame_OnVerticalScroll(self, offset, lineHeight, updateFunc)
+-- Always wrap or provide FauxScrollFrame_GetOffset to guarantee clamped non-negative values
+function FauxScrollFrame_GetOffset(frame)
+    if not frame then return 0 end
+    local offset = frame.offset or frame._atr_offsetRows or 0
+    if _atr_orig_FauxScrollFrame_GetOffset and _atr_orig_FauxScrollFrame_GetOffset ~= FauxScrollFrame_GetOffset then
+        local o = _atr_orig_FauxScrollFrame_GetOffset(frame)
+        if o ~= nil then offset = o end
+    end
+    offset = math.max(0, math.floor(tonumber(offset) or 0))
+    local maxRows = frame._atr_maxOffsetRows
+    if maxRows and maxRows >= 0 and offset > maxRows then
+        offset = maxRows
+        frame.offset = offset
+        frame._atr_offsetRows = offset
+    end
+    return offset
+end
+_G.FauxScrollFrame_GetOffset = FauxScrollFrame_GetOffset
+
+-- Always wrap or provide FauxScrollFrame_Update to update _atr metadata and bounds
+function FauxScrollFrame_Update(frame, numItems, numToDisplay, valueStep, button, smallSpacing, largeSpacing, highlightFrame, smallHighlight, largeHighlight, alwaysShowScrollBar)
+    if not frame then return end
+    local step = valueStep or frame._atr_valueStep or 16
+    local total = numItems or 0
+    local visible = numToDisplay or 0
+    local maxOffset = math.max(0, total - visible)
+    frame._atr_valueStep = step
+    frame._atr_numItems = total
+    frame._atr_numToDisplay = visible
+    frame._atr_maxOffsetRows = maxOffset
+
+    if _atr_orig_FauxScrollFrame_Update and _atr_orig_FauxScrollFrame_Update ~= FauxScrollFrame_Update then
+        _atr_orig_FauxScrollFrame_Update(frame, numItems, numToDisplay, valueStep, button, smallSpacing, largeSpacing, highlightFrame, smallHighlight, largeHighlight, alwaysShowScrollBar)
+    else
+        local scrollBar = _G[frame:GetName().."ScrollBar"] or frame.ScrollBar
+        if scrollBar and scrollBar.SetMinMaxValues then
+            if total > visible or alwaysShowScrollBar then
+                frame:Show()
+                scrollBar:Show()
+                scrollBar:SetMinMaxValues(0, maxOffset * step)
+                scrollBar:SetValueStep(step)
+            else
+                scrollBar:SetValue(0)
+                scrollBar:SetMinMaxValues(0, 0)
+                frame:Hide()
+            end
+        end
+    end
+
+    -- Clamp current offset to [0, maxOffset]
+    local curOffset = frame.offset or frame._atr_offsetRows or 0
+    if curOffset < 0 or curOffset > maxOffset then
+        curOffset = math.max(0, math.min(maxOffset, curOffset))
+        frame.offset = curOffset
+        frame._atr_offsetRows = curOffset
+        local scrollBar = _G[frame:GetName().."ScrollBar"] or frame.ScrollBar
+        if scrollBar and scrollBar.SetValue then
+            scrollBar:SetValue(curOffset * step)
+        end
+    end
+end
+_G.FauxScrollFrame_Update = FauxScrollFrame_Update
+
+-- Bounded mouse wheel handler: moves scrollbar within strict [minVal, maxVal] limits
+function FauxScrollFrame_OnMouseWheel(self, delta, lineHeight, updateFunc)
     if not self then return end
     local step = lineHeight or self._atr_valueStep or 16
-    local rows = math.floor(((offset or 0) + (step/2)) / step)
-    FauxScrollFrame_SetOffset(self, rows)
-    if type(updateFunc) == "function" then
-      updateFunc()
+    local scrollBar = _G[self:GetName().."ScrollBar"] or self.ScrollBar
+
+    if scrollBar and scrollBar.GetMinMaxValues and scrollBar.GetValue and scrollBar.SetValue then
+        local minVal, maxVal = scrollBar:GetMinMaxValues()
+        minVal = minVal or 0
+        maxVal = maxVal or 0
+
+        if maxVal > minVal then
+            local stepVal = scrollBar:GetValueStep() or step
+            if stepVal <= 0 then stepVal = step end
+            local curVal = scrollBar:GetValue() or 0
+            -- delta > 0: wheel up (toward start), delta < 0: wheel down (toward end)
+            local targetVal = curVal - (delta * stepVal)
+            targetVal = math.max(minVal, math.min(maxVal, targetVal))
+
+            if targetVal ~= curVal then
+                local prevVal = scrollBar:GetValue()
+                scrollBar:SetValue(targetVal)
+                local newOffset = math.floor(targetVal / step + 0.5)
+                if self.offset ~= newOffset then
+                    self.offset = newOffset
+                    self._atr_offsetRows = newOffset
+                    if type(updateFunc) == "function" then
+                        updateFunc(self)
+                    end
+                end
+            end
+            return
+        else
+            -- Max is 0: all items fit within visible frame, stay at top and never scroll
+            if scrollBar:GetValue() ~= 0 then
+                scrollBar:SetValue(0)
+            end
+            self.offset = 0
+            self._atr_offsetRows = 0
+            return
+        end
     end
-  end
+
+    -- Fallback when no scrollBar exists
+    local maxOffset = self._atr_maxOffsetRows or 0
+    if maxOffset <= 0 then
+        self.offset = 0
+        self._atr_offsetRows = 0
+        return
+    end
+    local current = FauxScrollFrame_GetOffset(self) or 0
+    local rowsDelta = (delta and delta > 0) and -1 or 1
+    local newOffset = math.max(0, math.min(maxOffset, current + rowsDelta))
+    if newOffset ~= current then
+        FauxScrollFrame_SetOffset(self, newOffset)
+        if type(updateFunc) == "function" then
+            updateFunc(self)
+        end
+    end
+end
+_G.FauxScrollFrame_OnMouseWheel = FauxScrollFrame_OnMouseWheel
+
+if not _G.FauxScrollFrame_OnVerticalScroll then
+    function FauxScrollFrame_OnVerticalScroll(self, offset, lineHeight, updateFunc)
+        if not self then return end
+        local step = lineHeight or self._atr_valueStep or 16
+        local rows = math.floor(((offset or 0) + (step / 2)) / step)
+        FauxScrollFrame_SetOffset(self, rows)
+        if type(updateFunc) == "function" then
+            updateFunc(self)
+        end
+    end
 end
 
 -----------------------------------------
@@ -124,22 +235,28 @@ local auctionator_savedvars_defaults =
 -----------------------------------------
 
 local auctionator_orig_AuctionFrameTab_OnClick;
+local auctionator_orig_ContainerFrameItemButton_OnModifiedClick;
 local auctionator_orig_AuctionFrameAuctions_Update;
 local auctionator_orig_CanShowRightUIPanel;
 local auctionator_orig_ChatEdit_InsertLink;
 local auctionator_orig_ChatFrame_OnEvent;
 local auctionator_orig_FriendsFrame_OnEvent;
 
+local gForceMsgAreaUpdate = true;
 local gAtr_ClickAuctionSell = false;
 
   -- Suspend non-essential processing while loading screens are active or transitioning zones
   local gAtr_SuspendForLoading = false;
   local gAtr_SuspendUntilTime = 0;   -- time()-based grace period after zoning
+  local gAtr_PendingBagRebuild = false; -- request to rebuild SELL browser after suspension ends
   local gAtr_LastSBBuildAt = 0;         -- throttle SELL browser rebuilds
 
 local gOpenAllBags  	= AUCTIONATOR_OPEN_ALL_BAGS;
 local gTimeZero;
 local gTimeTightZero;
+
+local cslots = {};
+local gEmptyBScached = nil;
 
 local gAutoSingleton = 0;
 
@@ -149,10 +266,13 @@ local gJustPosted_BuyoutPrice;
 local gJustPosted_StackSize;
 local gJustPosted_NumStacks;
 
+local auctionator_pending_message = nil;
+
 local kBagIDs = {};
 
 local Atr_Confirm_Proc_Yes = nil;
 
+local gStartingTime			= time();
 local gHentryTryAgain		= nil;
 local gCondensedThisSession = {};
 
@@ -167,6 +287,7 @@ local gAtr_SellTriggeredByAuctionator = false;
 
 local gSellPane;
 local gMorePane;
+local gActivePane;
 local gShopPane;
 
 local gCurrentPane;
@@ -205,7 +326,7 @@ ATR_SK_GEMS_UNCUT	= "*_gemsuncut";
 ATR_SK_ITEM_ENH		= "*_itemenh";
 ATR_SK_POT_ELIX		= "*_potelix";
 ATR_SK_FLASKS		= "*_flasks";
-ATR_SK_HERBS		= "*_herbs";
+ATR_SK_HERBS		= "*_herbs";     
 
 -----------------------------------------
 
@@ -217,7 +338,7 @@ function Atr_RegisterEvents(self)
 
 	self:RegisterEvent("VARIABLES_LOADED");
 	self:RegisterEvent("ADDON_LOADED");
-
+	
 	self:RegisterEvent("AUCTION_ITEM_LIST_UPDATE");
 	self:RegisterEvent("AUCTION_OWNED_LIST_UPDATE");
 
@@ -241,7 +362,7 @@ function Atr_RegisterEvents(self)
     self:RegisterEvent("ZONE_CHANGED_NEW_AREA");
 	self:RegisterEvent("BAG_UPDATE");
 	self:RegisterEvent("BAG_UPDATE_DELAYED");
-
+			
 	end
 
 -----------------------------------------
@@ -310,11 +431,13 @@ function Atr_SetupHookFunctionsEarly ()
 	FriendsFrame_OnEvent = Atr_FriendsFrame_OnEvent;
 
 	Atr_Hook_OnTooltipAddMoney ();
-
+	
 end
 
 
 -----------------------------------------
+
+local auctionator_orig_GetAuctionItemInfo;
 
 function Atr_SetupHookFunctions ()
 
@@ -332,10 +455,10 @@ function Atr_SetupHookFunctions ()
 
 	auctionator_orig_CanShowRightUIPanel = CanShowRightUIPanel;
 	CanShowRightUIPanel = auctionator_CanShowRightUIPanel;
-
+	
 	auctionator_orig_ChatEdit_InsertLink = ChatEdit_InsertLink;
 	ChatEdit_InsertLink = auctionator_ChatEdit_InsertLink;
-
+	
 	auctionator_orig_ChatFrame_OnEvent = ChatFrame_OnEvent;
 	ChatFrame_OnEvent = auctionator_ChatFrame_OnEvent;
 
@@ -358,9 +481,9 @@ local giiCount = 1;
 
 function auctionator_GetAuctionItemInfo (...)
 --	zc.md (giiCount, ...);
-
+	
 	giiCount = giiCount + 1;
-
+	
 	return auctionator_orig_GetAuctionItemInfo(...);
 end
 
@@ -369,7 +492,7 @@ end
 function auctionator_AuctionFrameBrowse_Update (...)
 
 	zc.printstack();
-
+	
 	return auctionator_orig_AuctionFrameBrowse_Update (...);
 
 end
@@ -399,16 +522,16 @@ function Atr_GetItemLink (itemName)
 	if (itemName == nil or itemName == "") then
 		return nil;
 	end
-
+	
 	local itemLink = gItemLinkCache[string.lower(itemName)];
-
+	
 	if (itemLink == nil) then
 		_, itemLink = GetItemInfo (itemName);
 		if (itemLink) then
 			Atr_AddToItemLinkCache (itemName, itemLink);
 		end
 	end
-
+	
 	return itemLink;
 
 end
@@ -421,22 +544,22 @@ local versionReminderCalled	= false;	-- make sure we don't bug user more than on
 -----------------------------------------
 
 local function CheckVersion (verString)
-
+	
 	if (checkVerString == nil) then
 		checkVerString = AuctionatorVersion;
 	end
-
+	
 	local a,b,c = strsplit (".", verString);
 
 	if (tonumber(a) == nil or tonumber(b) == nil or tonumber(c) == nil) then
 		return false;
 	end
-
+	
 	if (verString > checkVerString) then
 		checkVerString = verString;
 		return true;	-- out of date
 	end
-
+	
 	return false;
 end
 
@@ -461,9 +584,9 @@ local VREQ_sent = 0;
 function Atr_SendAddon_VREQ (type, target)
 
 	VREQ_sent = time();
-
+	
 	SendAddonMessage ("ATR", "VREQ_"..AuctionatorVersion, type, target);
-
+	
 end
 
 -----------------------------------------
@@ -471,16 +594,16 @@ end
 function Atr_OnChatMsgAddon (...)
 
 	local	prefix, msg, distribution, sender = ...;
-
+	
 --	local s = string.format ("%s %s |cff88ffff %s |cffffffaa %s|r", prefix, distribution, sender, msg);
 --	zc.md (s);
 
 	if (prefix == "ATR") then
-
+	
 		if (zc.StringStartsWith (msg, "VREQ_")) then
 			SendAddonMessage ("ATR", "V_"..AuctionatorVersion, "WHISPER", sender);
 		end
-
+		
 		if (zc.StringStartsWith (msg, "V_") and time() - VREQ_sent < 5) then
 
 			local herVerString = string.sub (msg, 3);
@@ -495,16 +618,16 @@ function Atr_OnChatMsgAddon (...)
 	if (Atr_OnChatMsgAddon_Dev) then
 		Atr_OnChatMsgAddon_Dev (prefix, msg, distribution, sender);
 	end
-
+	
 end
 
 
 -----------------------------------------
 
-local function Atr_GetAuctionatorMemString(_msg)
+local function Atr_GetAuctionatorMemString(msg)
 
 	UpdateAddOnMemoryUsage();
-
+	
 	local mem  = GetAddOnMemoryUsage("Auctionator");
 	return string.format ("%6i KB", math.floor(mem));
 end
@@ -513,20 +636,21 @@ end
 
 local function Atr_SlashCmdFunction(msg)
 
-	local cmd, param1u, param2u = zc.words (msg);
+	local cmd, param1u, param2u, param3u = zc.words (msg);
 
 	if (cmd == nil or type (cmd) ~= "string") then
 		return;
 	end
-
+	
 		  cmd    = cmd     and cmd:lower()    or nil;
 	local param1 = param1u and param1u:lower() or nil;
 	local param2 = param2u and param2u:lower() or nil;
-
+	local param3 = param3u and param3u:lower() or nil;
+	
 	if (cmd == "mem") then
 
 		UpdateAddOnMemoryUsage();
-
+		
 		for i = 1, GetNumAddOns() do
 			local mem  = GetAddOnMemoryUsage(i);
 			local name = GetAddOnInfo(i);
@@ -535,42 +659,47 @@ local function Atr_SlashCmdFunction(msg)
 				zc.msg_yellow (s);
 			end
 		end
-
+	
 	elseif (cmd == "locale") then
 		Atr_PickLocalizationTable (param1u);
 
 	elseif (cmd == "clear") then
-
+	
 		zc.msg_atr ("memory usage: "..Atr_GetAuctionatorMemString());
-
+		
 		if (param1 == "fullscandb") then
 			gAtr_ScanDB = nil;
 			AUCTIONATOR_PRICE_DATABASE = nil;
             AUCTIONATOR_MEAN_PRICE_DATABASE = nil;
 			Atr_InitScanDB();
 			zc.msg_atr (ZT("full scan database cleared"));
-
+			
 		elseif (param1 == "posthistory") then
 			AUCTIONATOR_PRICING_HISTORY = {};
 			zc.msg_atr (ZT("pricing history cleared"));
-
-		elseif (param1 == "skin") then
-			if Atr_ApplyLibElvBridgeSkins then
-				Atr_ApplyLibElvBridgeSkins()
-				zc.msg_atr("ElvUI skinning applied")
-			end
 		end
-
+		
 		collectgarbage  ("collect");
-
+		
 		zc.msg_atr ("memory usage: "..Atr_GetAuctionatorMemString());
 
-	else
-		if not (Atr_HandleDevCommands and Atr_HandleDevCommands (cmd, param1, param2)) then
-			zc.msg_atr (ZT("unrecognized command"));
+	elseif (cmd == "scanitem" or cmd == "compare" or cmd == "scan") then
+		local rest = msg:match("^%s*%S+%s*(.*)$") or "";
+		if (Atr_HandleScanItemCommand) then
+			Atr_HandleScanItemCommand(rest);
 		end
-	end
 
+	elseif (cmd == "showcompare" or cmd == "printcompare") then
+		if (Atr_PrintSavedPriceComparison) then
+			Atr_PrintSavedPriceComparison();
+		end
+
+	elseif (Atr_HandleDevCommands and Atr_HandleDevCommands (cmd, param1, param2)) then
+		-- do nothing
+	else
+		zc.msg_atr (ZT("unrecognized command"));
+	end
+	
 end
 
 
@@ -581,25 +710,26 @@ function Atr_InitScanDB()
 	local realm_Faction = GetRealmName().."_"..UnitFactionGroup ("player");
 
 	if (AUCTIONATOR_PRICE_DATABASE and AUCTIONATOR_PRICE_DATABASE["__dbversion"] == nil) then	-- see if we need to migrate
-
+	
 		local temp = zc.CopyDeep (AUCTIONATOR_PRICE_DATABASE);
-
+		
 		AUCTIONATOR_PRICE_DATABASE = {};
 		AUCTIONATOR_PRICE_DATABASE["__dbversion"] = 2;
-
+	
 		AUCTIONATOR_PRICE_DATABASE[realm_Faction] = zc.CopyDeep (temp);
-
+		
+		temp = {};
 	end
 
 	if (AUCTIONATOR_PRICE_DATABASE == nil) then
 		AUCTIONATOR_PRICE_DATABASE = {};
 		AUCTIONATOR_PRICE_DATABASE["__dbversion"] = 2;
 	end
-
+	
 	if (AUCTIONATOR_PRICE_DATABASE[realm_Faction] == nil) then
 		AUCTIONATOR_PRICE_DATABASE[realm_Faction] = {};
 	end
-
+    
     if AUCTIONATOR_MEAN_PRICE_DATABASE == nil then
         AUCTIONATOR_MEAN_PRICE_DATABASE = {};
     end
@@ -622,29 +752,42 @@ function Atr_OnLoad()
 	gTimeZero		= time({year=2000, month=1, day=1, hour=0});
 	gTimeTightZero	= time({year=2008, month=8, day=1, hour=0});
 
+	local x;
 	for x = 0, NUM_BAG_SLOTS do
 		kBagIDs[x+1] = x;
 	end
-
+	
 	kBagIDs[NUM_BAG_SLOTS+2] = KEYRING_CONTAINER;
 
-	SlashCmdList["Auctionator"] = Atr_SlashCmdFunction;
+	AuctionatorLoaded = true;
 
+	SlashCmdList["Auctionator"] = Atr_SlashCmdFunction;
+	
 	SLASH_Auctionator1 = "/auctionator";
 	SLASH_Auctionator2 = "/atr";
 
 	Atr_InitScanDB ();
-
+	
 	if (AUCTIONATOR_PRICING_HISTORY == nil) then	-- the old history of postings
 		AUCTIONATOR_PRICING_HISTORY = {};
+	else
+		Atr_PrunePricingHistory();
 	end
-
+	
 	if (AUCTIONATOR_TOONS == nil) then
 		AUCTIONATOR_TOONS = {};
 	end
 
 	if (AUCTIONATOR_STACKING_PREFS == nil) then
 		Atr_StackingPrefs_Init();
+	end
+
+	if (AUCTIONATOR_PRICE_COMPARISON == nil) then
+		AUCTIONATOR_PRICE_COMPARISON = {};
+	end
+
+	if (AUCTIONATOR_PRICE_COMPARISON_TARGETS == nil) then
+		AUCTIONATOR_PRICE_COMPARISON_TARGETS = {};
 	end
 
 
@@ -669,12 +812,12 @@ function Atr_OnLoad()
 	if (AUCTIONATOR_FALLBACK_VENDOR == nil) then
 		AUCTIONATOR_FALLBACK_VENDOR = 1;
 	end
-
+	
 	if (AUCTIONATOR_SHOW_TIPS == 0) then		-- migrate old option to new ones
 		AUCTIONATOR_V_TIPS = 0;
 		AUCTIONATOR_A_TIPS = 0;
 		AUCTIONATOR_D_TIPS = 0;
-
+		
 		AUCTIONATOR_SHOW_TIPS = 2;
 	end
 
@@ -682,7 +825,7 @@ function Atr_OnLoad()
 		if		(AUCTIONATOR_OPEN_FIRST == 1)	then AUCTIONATOR_DEFTAB = 1;
 		elseif	(AUCTIONATOR_OPEN_BUY == 1)		then AUCTIONATOR_DEFTAB = 2;
 		else										 AUCTIONATOR_DEFTAB = 0; end;
-
+	
 		AUCTIONATOR_OPEN_FIRST = 2;
 	end
 
@@ -707,11 +850,13 @@ function Atr_OnLoad()
 		Atr_Init();
 	end
 
-
+	
 
 end
 
 -----------------------------------------
+
+local gPrevTime = 0;
 
 function Atr_OnAddonLoaded(...)
 
@@ -736,6 +881,12 @@ function Atr_OnAddonLoaded(...)
 	end
 
 	Atr_Check_For_Conflicts (addonName);
+
+	local now = time();
+
+--	zc.md (addonName.."   time: "..now - gStartingTime);
+
+	gPrevTime = now;
 
 end
 
@@ -765,7 +916,7 @@ function Atr_LSW_itemPriceGetAuctionBuyout(link)
         return 0, true
     end
  end
-
+ 
 -----------------------------------------
 
 function Atr_Init()
@@ -804,6 +955,28 @@ function Atr_Init()
 
 	Atr_AddMainPanel ();
 
+	if (AuctionFrame and Atr_Mask) then
+		Atr_Mask:SetParent(AuctionFrame);
+		Atr_Mask:ClearAllPoints();
+		Atr_Mask:SetAllPoints(AuctionFrame);
+	end
+
+	if (AuctionFrame and AuctionFrame.HookScript) then
+		AuctionFrame:HookScript("OnShow", function()
+			if (Atr_SwitchTo_OurItemOnClick) then
+				Atr_SwitchTo_OurItemOnClick();
+			end
+			if (Atr_SkinForElvUI) then
+				Atr_SkinForElvUI();
+			end
+		end);
+		AuctionFrame:HookScript("OnHide", function()
+			if (Atr_SwitchTo_BlizzItemOnClick) then
+				Atr_SwitchTo_BlizzItemOnClick();
+			end
+		end);
+	end
+
 	Atr_SetupHookFunctions ();
 
 	recommendElements[1] = _G["Atr_Recommend_Text"];
@@ -812,19 +985,40 @@ function Atr_Init()
 	recommendElements[4] = _G["Atr_RecommendPerStack_Text"];
 	recommendElements[5] = _G["Atr_RecommendPerStack_Price"];
 	recommendElements[6] = _G["Atr_Recommend_Basis_Text"];
-	recommendElements[7] = _G["Atr_RecommendItem_Tex"];
+	if (Atr_RecommendItem_Tex) then Atr_RecommendItem_Tex:Hide(); end
+
+	Atr_RecommendElements = recommendElements;
 
 	-- create the lines that appear in the item history scroll pane
 
+	local line, n;
+
 	for n = 1, ITEM_HIST_NUM_LINES do
 		local y = -5 - ((n-1)*16);
-		local line = CreateFrame("BUTTON", "AuctionatorHEntry"..n, Atr_Hlist, "Atr_HEntryTemplate");
+		line = CreateFrame("BUTTON", "AuctionatorHEntry"..n, Atr_Hlist, "Atr_HEntryTemplate");
 		line:SetPoint("TOPLEFT", 0, y);
 	end
 
 	Atr_ShowHide_StartingPrice();
 
 	Atr_LocalizeFrames();
+
+	if (ElvUI and Atr_SkinForElvUI) then
+		Atr_SkinForElvUI();
+	end
+
+	if (Atr_InitOptionsPanels and not Atr_InitOptionsPanelsHooked) then
+		hooksecurefunc("Atr_InitOptionsPanels", function()
+			if (Atr_SkinOptionsForElvUI) then Atr_SkinOptionsForElvUI(); end
+		end);
+		Atr_InitOptionsPanelsHooked = true;
+	end
+	if (Atr_SetupStackingFrame and not Atr_SetupStackingFrameHooked) then
+		hooksecurefunc("Atr_SetupStackingFrame", function()
+			if (Atr_SkinOptionsForElvUI) then Atr_SkinOptionsForElvUI(); end
+		end);
+		Atr_SetupStackingFrameHooked = true;
+	end
 
 end
 
@@ -843,6 +1037,15 @@ function Atr_ShowHide_StartingPrice()
 		Atr_StartingPriceDiscountText:Show();
 		Atr_Duration_Text:SetPoint ("TOPLEFT", 10, -304);
 	end
+
+	if (ElvUI and Atr_Deposit_Text and Atr_Duration_Text) then
+		Atr_Deposit_Text:ClearAllPoints();
+		if (Atr_Deposit_Text.Point) then
+			Atr_Deposit_Text:Point("TOPLEFT", Atr_Duration_Text, "BOTTOMLEFT", 0, -14);
+		else
+			Atr_Deposit_Text:SetPoint("TOPLEFT", Atr_Duration_Text, "BOTTOMLEFT", 0, -14);
+		end
+	end
 end
 
 
@@ -850,7 +1053,7 @@ end
 
 function Atr_GetSellItemInfo ()
 
-	local auctionItemName, _, auctionCount = GetAuctionSellItemInfo();
+	local auctionItemName, auctionTexture, auctionCount = GetAuctionSellItemInfo();
 
 	if (auctionItemName == nil) then
 		auctionItemName = "";
@@ -863,7 +1066,8 @@ function Atr_GetSellItemInfo ()
 
 	if (auctionItemName ~= "") then
 		AtrScanningTooltip:SetAuctionSellItem();
-		auctionItemLink = select(2, AtrScanningTooltip:GetItem());
+		local name;
+		name, auctionItemLink = AtrScanningTooltip:GetItem();
 
 		if (auctionItemLink == nil) then
 			return "",0,nil;
@@ -926,16 +1130,43 @@ end
 -----------------------------------------
 
 local gOrig_ContainerFrameItemButton_OnClick = nil;
+local Atr_ContainerFrameItemButton_OnClick;
 
 -----------------------------------------
 
-local function Atr_SwitchTo_BlizzItemOnClick ()
+function Atr_SwitchTo_OurItemOnClick ()
+
+    if (not gOrig_ContainerFrameItemButton_OnClick and ContainerFrameItemButton_OnClick ~= Atr_ContainerFrameItemButton_OnClick) then
+        gOrig_ContainerFrameItemButton_OnClick = ContainerFrameItemButton_OnClick;
+        ContainerFrameItemButton_OnClick = Atr_ContainerFrameItemButton_OnClick;
+    end
+
+end
+
+-----------------------------------------
+
+function Atr_SwitchTo_BlizzItemOnClick ()
 
     -- Restore Blizzard's bag button OnClick if we swapped it.
     if (gOrig_ContainerFrameItemButton_OnClick) then
         ContainerFrameItemButton_OnClick = gOrig_ContainerFrameItemButton_OnClick;
         gOrig_ContainerFrameItemButton_OnClick = nil;
     end
+end
+
+-----------------------------------------
+
+function Atr_HasCustomSkin()
+	if (ElvUI or Tukui or Aurora) then
+		return true;
+	end
+	if (AuctionFrame and AuctionFrame.backdrop) then
+		return true;
+	end
+	if (AuctionFrameTopLeft and (not AuctionFrameTopLeft:IsShown() or AuctionFrameTopLeft:GetTexture() == nil)) then
+		return true;
+	end
+	return false;
 end
 
 -----------------------------------------
@@ -956,6 +1187,7 @@ function Atr_AuctionFrameTab_OnClick (self, index, down)
 
 
 	if (not Atr_IsAuctionatorTab(index)) then
+		gForceMsgAreaUpdate = true;
 		Atr_HideAllDialogs();
 		AuctionFrameMoneyFrame:Show();
 
@@ -974,20 +1206,13 @@ function Atr_AuctionFrameTab_OnClick (self, index, down)
 
 		PanelTemplates_SetTab(AuctionFrame, index);
 
-		if not ElvUI then
+		if (not Atr_HasCustomSkin()) then
 			AuctionFrameTopLeft:SetTexture	("Interface\\AddOns\\Auctionator\\Images\\Atr_topleft");
 			AuctionFrameBotLeft:SetTexture	("Interface\\AddOns\\Auctionator\\Images\\Atr_botleft");
 			AuctionFrameTop:SetTexture		("Interface\\AddOns\\Auctionator\\Images\\Atr_top");
 			AuctionFrameTopRight:SetTexture	("Interface\\AddOns\\Auctionator\\Images\\Atr_topright");
 			AuctionFrameBot:SetTexture		("Interface\\AddOns\\Auctionator\\Images\\Atr_bot");
 			AuctionFrameBotRight:SetTexture	("Interface\\AddOns\\Auctionator\\Images\\Atr_botright");
-		else
-			AuctionFrameTopLeft:SetTexture(nil);
-			AuctionFrameBotLeft:SetTexture(nil);
-			AuctionFrameTop:SetTexture(nil);
-			AuctionFrameTopRight:SetTexture(nil);
-			AuctionFrameBot:SetTexture(nil);
-			AuctionFrameBotRight:SetTexture(nil);
 		end
 
 		if (index == Atr_FindTabIndex(SELL_TAB))	then gCurrentPane = gSellPane; end;
@@ -1013,18 +1238,18 @@ function Atr_AuctionFrameTab_OnClick (self, index, down)
 		Atr_DropDownSL:Hide();
 		Atr_CheckActiveButton:Hide();
 		Atr_Back_Button:Hide()
-
+		
 		AuctionFrameMoneyFrame:Hide();
-
+		
 		if (index == Atr_FindTabIndex(SELL_TAB)) then
-			-- Apply enlarged SELL layout and show both controls and inventory under the image
-			if (Atr_ApplySellExpandedLayout) then Atr_ApplySellExpandedLayout(); end
-			if (Atr_SellBrowser_Toggle) then Atr_SellBrowser_Toggle:Hide(); end
+			if (Atr_SellBrowser_Toggle) then
+				Atr_SellBrowser_Toggle:SetText("Inventory");
+				Atr_SellBrowser_Toggle:Show();
+			end
 			if (Atr_SellControls) then Atr_SellControls:Show(); end
-			if (Atr_SB_OnTabShown) then Atr_SB_OnTabShown(); end
-			-- SELL: make the auctions list short (4 lines of height)
+			if (Atr_SellBrowser) then Atr_SellBrowser:Hide(); end
 			if (AuctionatorScrollFrame) then
-				AuctionatorScrollFrame:SetHeight(64);
+				AuctionatorScrollFrame:SetHeight(196);
 			end
 		else
 			Atr_Hlist:Show();
@@ -1033,11 +1258,13 @@ function Atr_AuctionFrameTab_OnClick (self, index, down)
 				gJustPosted_ItemName = nil;
 				gSellPane:ClearSearch ();
 			end
-			-- Hide inventory UI when not on SELL tab and reset layout
 			if (Atr_SellBrowser_Toggle) then Atr_SellBrowser_Toggle:Hide(); end
 			if (Atr_SellBrowser) then Atr_SellBrowser:Hide(); end
 			if (Atr_SellControls) then Atr_SellControls:Hide(); end
 			if (Atr_ResetSellExpandedLayout) then Atr_ResetSellExpandedLayout(); end
+			if (AuctionatorScrollFrame) then
+				AuctionatorScrollFrame:SetHeight(196);
+			end
 		end
 
 
@@ -1045,13 +1272,13 @@ function Atr_AuctionFrameTab_OnClick (self, index, down)
 			FauxScrollFrame_SetOffset (Atr_Hlist_ScrollFrame, gCurrentPane.hlistScrollOffset);
 			Atr_DisplayHlist();
 			Atr_DropDown1:Show();
-
+			
 			if (UIDropDownMenu_GetSelectedValue(Atr_DropDown1) == MODE_LIST_ACTIVE) then
 				Atr_CheckActiveButton:Show();
 			end
 		end
-
-
+		
+		
 		if (index == Atr_FindTabIndex(BUY_TAB)) then
 			Atr_Search_Box:Show();
 			Atr_Search_Button:Show();
@@ -1063,8 +1290,8 @@ function Atr_AuctionFrameTab_OnClick (self, index, down)
 			Atr_NewSListButton:Show();
 			Atr_DelSListButton:Show();
 			Atr_DropDownSL:Show();
-			Atr_Hlist:SetHeight (252);
-			Atr_Hlist_ScrollFrame:SetHeight (252);
+			Atr_Hlist:SetHeight (202);
+			Atr_Hlist_ScrollFrame:SetHeight (202);
             -- BUY: make the auctions list taller than SELL, but smaller than default
             if (AuctionatorScrollFrame) then
                 AuctionatorScrollFrame:SetHeight(200);
@@ -1075,8 +1302,8 @@ function Atr_AuctionFrameTab_OnClick (self, index, down)
 			end
 			if (Atr_Shop_UpdateUI) then Atr_Shop_UpdateUI(); end
 		else
-			Atr_Hlist:SetHeight (335);
-			Atr_Hlist_ScrollFrame:SetHeight (335);
+			Atr_Hlist:SetHeight (290);
+			Atr_Hlist_ScrollFrame:SetHeight (290);
 		end
 
 		if (index == Atr_FindTabIndex(BUY_TAB) or index == Atr_FindTabIndex(SELL_TAB)) then
@@ -1087,9 +1314,6 @@ function Atr_AuctionFrameTab_OnClick (self, index, down)
 		Atr_HideElems (recommendElements);
 
 		_G["Atr_Main_Panel"]:Show();
-		if Atr_ApplyLibElvBridgeSkins then
-			Atr_ApplyLibElvBridgeSkins();
-		end
 
 		gCurrentPane.UINeedsUpdate = true;
 
@@ -1120,7 +1344,7 @@ function Atr_SelectPane (whichTab)
 
 	local index = Atr_FindTabIndex(whichTab);
 	local tab   = _G['AuctionFrameTab'..index];
-
+	
 	Atr_AuctionFrameTab_OnClick (tab, index);
 
 end
@@ -1175,28 +1399,53 @@ end
 
 -----------------------------------------
 
-function Atr_SellItemButton_OnClick (self, button)
+function Atr_SellItemButton_OnClick (self, button, ...)
 
 	Atr_ClickAuctionSellItemButton (self, button);
 end
 
 -----------------------------------------
 
-function Atr_SellItemButton_OnEvent (_self, event)
+function Atr_SellItemButton_OnEvent (self, event, ...)
 
 	if ( event == "NEW_AUCTION_UPDATE") then
-		local _, texture = GetAuctionSellItemInfo();
+		local name, texture, count, quality, canUse, price = GetAuctionSellItemInfo();
 		Atr_SellControls_Tex:SetNormalTexture(texture);
 	end
-
+	
 end
 
 -----------------------------------------
 
 local function Atr_LoadContainerItemToSellPane(slot)
 
-	local bagID  = slot:GetParent():GetID();
+	if (not slot or not slot.GetParent or not slot.GetID) then
+		return false;
+	end
+
+	local parent = slot:GetParent();
+	if (not parent or not parent.GetID) then
+		return false;
+	end
+
+	local bagID  = parent:GetID();
 	local slotID = slot:GetID();
+
+	if (bagID == nil or slotID == nil) then
+		return false;
+	end
+
+	-- Only allow selling items from the player's inventory bags (0 to 4)
+	local maxBag = NUM_BAG_SLOTS or 4;
+	if (bagID < 0 or bagID > maxBag) then
+		return false;
+	end
+
+	-- Verify that the clicked bag slot actually contains an item
+	local texture = GetContainerItemInfo(bagID, slotID);
+	if (not texture) then
+		return false;
+	end
 
 	if (not Atr_IsTabSelected(SELL_TAB)) then
 		Atr_SelectPane (SELL_TAB);
@@ -1204,6 +1453,10 @@ local function Atr_LoadContainerItemToSellPane(slot)
 
 	if (IsControlKeyDown()) then
 		gAutoSingleton = time();
+	end
+
+	if (CursorHasItem()) then
+		ClearCursor();
 	end
 
 	PickupContainerItem(bagID, slotID);
@@ -1216,29 +1469,31 @@ local function Atr_LoadContainerItemToSellPane(slot)
 		ClearCursor();
 	end
 
-	-- After choosing via inventory, keep inventory visible and also show controls
+	-- After choosing an item, display the sell controls and hide the inventory list
 	if (Atr_SellBrowser) then
-		gSB_Visible = true;
-		Atr_SellBrowser:Show();
+		gSB_Visible = false;
+		Atr_SellBrowser:Hide();
 	end
 	if (Atr_SellControls) then
 		Atr_SellControls:Show();
 	end
 
 	-- Update toggle label and force an immediate UI refresh so pricing fields appear
-	if (Atr_SellBrowser_Toggle) then Atr_SellBrowser_Toggle:SetText("Back"); end
+	if (Atr_SellBrowser_Toggle) then Atr_SellBrowser_Toggle:SetText("Inventory"); end
 	if (gSellPane) then gSellPane.UINeedsUpdate = true; end
 	Atr_UpdateUI();
+	return true;
 end
 
 -----------------------------------------
 
 function Atr_ContainerFrameItemButton_OnClick (self, button, ...)
 
-    -- Only allow right-click to load items when the Auction House is open AND the SELL tab is active
-    if (AuctionFrame and AuctionFrame:IsShown() and zc.StringSame(button, "RightButton") and Atr_IsTabSelected(SELL_TAB)) then
-        Atr_LoadContainerItemToSellPane(self);
-        return;
+    -- Right-clicking an item in bags while Auction House is open loads it into Sell window
+    if (AuctionFrame and AuctionFrame:IsShown() and zc.StringSame(button, "RightButton")) then
+        if (Atr_LoadContainerItemToSellPane(self)) then
+            return;
+        end
     end
 
     -- Fallback to original behavior for all other interactions
@@ -1252,10 +1507,11 @@ end
 
 function Atr_ContainerFrameItemButton_OnModifiedClick (self, button)
 
-	-- Limit Auctionator's Alt-click to SELL tab only to avoid interfering elsewhere
-	if (AUCTIONATOR_ENABLE_ALT ~= 0 and AuctionFrame:IsShown() and Atr_IsTabSelected(SELL_TAB) and IsAltKeyDown() and button == "RightButton") then
-		Atr_LoadContainerItemToSellPane(self);
-		return;
+	-- Alt-click while Auction House is open loads item into Sell window
+	if (AUCTIONATOR_ENABLE_ALT ~= 0 and AuctionFrame and AuctionFrame:IsShown() and IsAltKeyDown() and button == "RightButton") then
+		if (Atr_LoadContainerItemToSellPane(self)) then
+			return;
+		end
 	end
 
 	-- Let Blizzard's original handler (already executed before this secure hook) handle everything else
@@ -1343,17 +1599,17 @@ local function Atr_LoadBagSlotToSellPane(bagID, slotID)
         ClearCursor();
     end
 
-    -- After choosing via inventory, keep inventory visible and also show controls
+    -- After choosing an item, display the sell controls and hide the inventory list
     if (Atr_SellBrowser) then
-        gSB_Visible = true;
-        Atr_SellBrowser:Show();
+        gSB_Visible = false;
+        Atr_SellBrowser:Hide();
     end
     if (Atr_SellControls) then
         Atr_SellControls:Show();
     end
 
     -- Update toggle label and force an immediate UI refresh so pricing fields appear
-    if (Atr_SellBrowser_Toggle) then Atr_SellBrowser_Toggle:SetText("Back"); end
+    if (Atr_SellBrowser_Toggle) then Atr_SellBrowser_Toggle:SetText("Inventory"); end
     if (gSellPane) then gSellPane.UINeedsUpdate = true; end
     Atr_UpdateUI();
 end
@@ -1365,7 +1621,7 @@ local function Atr_SB_Item_OnEnter(self)
     end
 end
 
-local function Atr_SB_Item_OnLeave(_self)
+local function Atr_SB_Item_OnLeave(self)
     GameTooltip:Hide();
 end
 
@@ -1388,10 +1644,10 @@ function Atr_SB_Build()
     for bag = 0, NUM_BAG_SLOTS do
         local numSlots = GetContainerNumSlots(bag) or 0;
         for slot = 1, numSlots do
-            local texture, itemCount, _, quality, _, _, itemLink = GetContainerItemInfo(bag, slot);
+            local texture, itemCount, locked, quality, readable, lootable, itemLink = GetContainerItemInfo(bag, slot);
             local link = itemLink or GetContainerItemLink(bag, slot);
             if (link and Atr_IsItemSellableOnAH(bag, slot, link, quality)) then
-                local _, _, _, _, _, sType, _, _, _, icon = GetItemInfo(link);
+                local name, _, _, _, _, sType, sSubType, _, _, icon = GetItemInfo(link);
                 local classIdx = sType and Atr_ItemType2AuctionClass(sType) or 0;
                 if (classIdx) then
                     local cat = sType or ZT("Other");
@@ -1493,29 +1749,30 @@ end
 function Atr_SB_OnTabShown()
     if (not gSB_Inited) then
         gSB_Inited = true;
-        gSB_Visible = true;
-        if (Atr_SellBrowser_Toggle) then Atr_SellBrowser_Toggle:SetText("Back"); end
+        gSB_Visible = false;
+        if (Atr_SellBrowser_Toggle) then Atr_SellBrowser_Toggle:SetText("Inventory"); end
     end
 
-    -- In expanded layout we show both controls and the inventory
     if (Atr_SellControls) then Atr_SellControls:Show(); end
-    if (Atr_SellBrowser) then Atr_SellBrowser:Show(); end
-    gSB_Visible = true;
-    Atr_SB_Build();
+    if (Atr_SellBrowser) then Atr_SellBrowser:Hide(); end
+    gSB_Visible = false;
 end
 
 function Atr_SB_BagUpdate()
     -- Skip or defer during combat/flight/loading screens or immediate post-zone period
     if (UnitAffectingCombat("player") or (UnitOnTaxi and UnitOnTaxi("player")) or GetPlayerMapPosition("player") == nil
         or gAtr_SuspendForLoading or (gAtr_SuspendUntilTime and time() < gAtr_SuspendUntilTime)) then
+        gAtr_PendingBagRebuild = true;
         return;
     end
     -- Throttle to at most once per second to avoid BAG_UPDATE storms
     local now = time();
     if (gAtr_LastSBBuildAt and (now - gAtr_LastSBBuildAt) < 1) then
+        gAtr_PendingBagRebuild = true;
         return;
     end
     gAtr_LastSBBuildAt = now;
+    gAtr_PendingBagRebuild = false;
     if (gSB_Visible and Atr_SellBrowser and Atr_SellBrowser:IsShown()) then
         Atr_SB_Build();
     end
@@ -1538,47 +1795,15 @@ local function RestorePoint(frame, pt)
 end
 
 function Atr_ApplySellExpandedLayout()
-    if (gSellLayoutExpandedApplied) then return; end
-
-    -- Re-anchor the inventory browser below the image in the center panel
-    if (Atr_SellBrowser and Atr_RecommendItem_Tex) then
-        Atr_SellBrowser:ClearAllPoints();
-        Atr_SellBrowser:SetPoint("TOPLEFT", Atr_RecommendItem_Tex, "BOTTOMLEFT", -14, -10);
-        -- Match width of the main listing area if available
-        local targetWidth = (AuctionatorScrollFrame and AuctionatorScrollFrame:GetWidth()) or 588;
-        Atr_SellBrowser:SetWidth(targetWidth);
-        Atr_SellBrowser:SetHeight(200);
-        if (Atr_SB_Content) then
-            Atr_SB_Content:SetWidth(math.max(120, targetWidth - 24));
-        end
-        gSB_Visible = true;
-        Atr_SellBrowser:Show();
-        Atr_SB_Build();
-    end
-
-    -- Push headings bar and results scroll down to make room for inventory
-    if (Atr_HeadingsBar) then
-        gHB_OrigPoint = gHB_OrigPoint or SavePoint(Atr_HeadingsBar);
-        local p1, rel, p2, x, y = Atr_HeadingsBar:GetPoint(1);
-        Atr_HeadingsBar:ClearAllPoints();
-        Atr_HeadingsBar:SetPoint(p1, rel, p2, x, y - 160);
-    end
-    if (AuctionatorScrollFrame) then
-        gSF_OrigPoint = gSF_OrigPoint or SavePoint(AuctionatorScrollFrame);
-        local p1, rel, p2, x, y = AuctionatorScrollFrame:GetPoint(1);
-        AuctionatorScrollFrame:ClearAllPoints();
-        AuctionatorScrollFrame:SetPoint(p1, rel, p2, x, y - 160);
-    end
-
-    gSellLayoutExpandedApplied = true;
+    -- No-op: Do not distort AuctionFrame or alter headings/scrollframe bounds
 end
 
 function Atr_ResetSellExpandedLayout()
-    if (not gSellLayoutExpandedApplied) then return; end
-
-    -- Restore headings and scroll positions
-    if (gHB_OrigPoint) then RestorePoint(Atr_HeadingsBar, gHB_OrigPoint); end
-    if (gSF_OrigPoint) then RestorePoint(AuctionatorScrollFrame, gSF_OrigPoint); end
+    if (gSellLayoutExpandedApplied) then
+        if (gHB_OrigPoint) then RestorePoint(Atr_HeadingsBar, gHB_OrigPoint); gHB_OrigPoint = nil; end
+        if (gSF_OrigPoint) then RestorePoint(AuctionatorScrollFrame, gSF_OrigPoint); gSF_OrigPoint = nil; end
+        gSellLayoutExpandedApplied = false;
+    end
 
     -- Restore inventory browser default size/position
     if (Atr_SellBrowser) then
@@ -1590,22 +1815,157 @@ function Atr_ResetSellExpandedLayout()
         if (Atr_SB_Content) then Atr_SB_Content:SetWidth(170); end
         Atr_SellBrowser:Hide();
     end
-
-    gSellLayoutExpandedApplied = false;
 end
 
 ------------------------------------------
 
--- Restores the sell tab to the inventory browser view after starting an auction
--- and when multisell operations complete or fail.
-local function Atr_RestoreSellBrowserUI()
-	if (Atr_SellBrowser) then
-		gSB_Visible = true;
-		Atr_SellBrowser:Show();
-		if (Atr_SB_Build) then Atr_SB_Build(); end
+------------------------------------------
+-- Auto-Retain & Re-populate Item on Create Auction
+------------------------------------------
+
+gAtr_Retain_Active        = false;
+gAtr_RepopulatingItem     = false;
+gAtr_AwaitingCreation     = false;
+gAtr_Retain_ItemName      = nil;
+gAtr_Retain_ItemLink      = nil;
+gAtr_Retain_StackPrice    = 0;
+gAtr_Retain_StartingPrice = 0;
+gAtr_Retain_ItemPrice     = 0;
+gAtr_Retain_StackSize     = 1;
+gAtr_Retain_Duration      = 1;
+
+function Atr_GetNumItemInBagsByID (theItemName, theItemLink)
+	local targetID = theItemLink and zc.ItemIDfromLink (theItemLink);
+	local numItems = 0;
+	local b, bagID, slotID, numslots;
+
+	for b = 1, #kBagIDs do
+		bagID = kBagIDs[b];
+		numslots = GetContainerNumSlots (bagID) or 0;
+		for slotID = 1, numslots do
+			local link = GetContainerItemLink (bagID, slotID);
+			if (link) then
+				local match = false;
+				if (targetID and targetID ~= "" and targetID ~= "0") then
+					if (zc.ItemIDfromLink (link) == targetID) then
+						match = true;
+					end
+				elseif (theItemName and theItemName ~= "") then
+					local name = GetItemInfo (link);
+					if (name == theItemName) then
+						match = true;
+					end
+				end
+
+				if (match) then
+					local texture, itemCount = GetContainerItemInfo (bagID, slotID);
+					numItems = numItems + (itemCount or 1);
+				end
+			end
+		end
 	end
-	if (Atr_SellControls) then Atr_SellControls:Hide(); end
-	if (Atr_SellBrowser_Toggle) then Atr_SellBrowser_Toggle:SetText("Back"); end
+
+	return numItems;
+end
+
+function Atr_FindItemInBags (theItemName, theItemLink)
+	local targetID = theItemLink and zc.ItemIDfromLink (theItemLink);
+	local b, bagID, slotID, numslots;
+
+	for b = 1, #kBagIDs do
+		bagID = kBagIDs[b];
+		numslots = GetContainerNumSlots (bagID) or 0;
+		for slotID = 1, numslots do
+			local link = GetContainerItemLink (bagID, slotID);
+			if (link) then
+				local match = false;
+				if (targetID and targetID ~= "" and targetID ~= "0") then
+					if (zc.ItemIDfromLink (link) == targetID) then
+						match = true;
+					end
+				elseif (theItemName and theItemName ~= "") then
+					local name = GetItemInfo (link);
+					if (name == theItemName) then
+						match = true;
+					end
+				end
+
+				if (match) then
+					local texture, itemCount, locked = GetContainerItemInfo (bagID, slotID);
+					if (not locked) then
+						return bagID, slotID, (itemCount or 1);
+					end
+				end
+			end
+		end
+	end
+
+	return nil, nil, 0;
+end
+
+function Atr_OnAuctionCreated_Callback ()
+	if (not gAtr_Retain_Active or not Atr_IsTabSelected(SELL_TAB)) then
+		return;
+	end
+
+	local itemName = gAtr_Retain_ItemName;
+	local itemLink = gAtr_Retain_ItemLink;
+
+	if (not itemName and not itemLink) then
+		gAtr_Retain_Active = false;
+		gAtr_AwaitingCreation = false;
+		return;
+	end
+
+	local remaining = Atr_GetNumItemInBagsByID (itemName, itemLink);
+
+	if (remaining <= 0) then
+		-- Only clear the slot if the bag count for that item reaches zero
+		gAtr_Retain_Active = false;
+		gAtr_AwaitingCreation = false;
+		gAtr_RepopulatingItem = false;
+		gJustPosted_ItemName = nil;
+		Atr_ClearAll();
+		Atr_SetTextureButton ("Atr_SellControls_Tex", 0, nil);
+		Atr_SellControls_TexName:SetText ("");
+		if (Atr_SetSellWarning) then Atr_SetSellWarning(nil); end
+		MoneyInputFrame_SetCopper (Atr_StackPrice, 0);
+		MoneyInputFrame_SetCopper (Atr_StartingPrice, 0);
+		if (Atr_ItemPrice) then MoneyInputFrame_SetCopper (Atr_ItemPrice, 0); end
+		gSellPane.totalItems = 0;
+		if (gSellPane) then gSellPane.UINeedsUpdate = true; end
+		Atr_UpdateUI();
+		return;
+	end
+
+	-- Remaining items exist: keep populated with same item, price and stack size
+	local bagID, slotID, count = Atr_FindItemInBags (itemName, itemLink);
+
+	if (bagID and slotID) then
+		gAtr_AwaitingCreation = false;
+		gAtr_RepopulatingItem = true;
+
+		PickupContainerItem (bagID, slotID);
+		local infoType = GetCursorInfo();
+		if (infoType == "item") then
+			Atr_ClickAuctionSellItemButton ();
+			ClearCursor();
+		else
+			ClearCursor();
+			zc.AddDeferredCall (0.1, Atr_OnAuctionCreated_Callback);
+			return;
+		end
+
+		if (Atr_SellControls) then Atr_SellControls:Show(); end
+		if (Atr_SellBrowser) then Atr_SellBrowser:Hide(); end
+		if (Atr_SellBrowser_Toggle) then Atr_SellBrowser_Toggle:SetText("Inventory"); end
+
+		if (gSellPane) then gSellPane.UINeedsUpdate = true; end
+		Atr_UpdateUI();
+	else
+		-- Bag slot might be locked while transaction settles; retry in 0.1s
+		zc.AddDeferredCall (0.1, Atr_OnAuctionCreated_Callback);
+	end
 end
 
 ------------------------------------------
@@ -1614,8 +1974,16 @@ function Atr_CreateAuction_OnClick ()
 
 	gAtr_SellTriggeredByAuctionator = true;
 
-	gJustPosted_ItemName			= gCurrentPane.activeScan.itemName;
-	gJustPosted_ItemLink			= gCurrentPane.activeScan.itemLink;
+	local sellItemName, sellItemCount, sellItemLink = Atr_GetSellItemInfo();
+	if (not sellItemName or sellItemName == "" or sellItemName == "nil") then
+		if (gCurrentPane and gCurrentPane.activeScan and gCurrentPane.activeScan.itemName and gCurrentPane.activeScan.itemName ~= "nil") then
+			sellItemName = gCurrentPane.activeScan.itemName;
+			sellItemLink = gCurrentPane.activeScan.itemLink;
+		end
+	end
+
+	gJustPosted_ItemName			= sellItemName;
+	gJustPosted_ItemLink			= sellItemLink or (gCurrentPane.activeScan and gCurrentPane.activeScan.itemLink);
 	gJustPosted_BuyoutPrice			= MoneyInputFrame_GetCopper(Atr_StackPrice);
 	gJustPosted_StackSize			= Atr_StackSize();
 	gJustPosted_NumStacks			= Atr_Batch_NumAuctions:GetNumber();
@@ -1637,10 +2005,23 @@ function Atr_CreateAuction_OnClick ()
 
 	Atr_Memorize_Stacking_If();
 
+	-- Save user configuration for auto-repopulating item
+	gAtr_Retain_Active        = true;
+	gAtr_AwaitingCreation     = true;
+	gAtr_Retain_ItemName      = gJustPosted_ItemName;
+	gAtr_Retain_ItemLink      = gJustPosted_ItemLink;
+	gAtr_Retain_StackPrice    = stackBuyoutPrice;
+	gAtr_Retain_StartingPrice = stackStartingPrice;
+	gAtr_Retain_ItemPrice     = (Atr_ItemPrice and MoneyInputFrame_GetCopper(Atr_ItemPrice)) or math.floor(stackBuyoutPrice / math.max(1, gJustPosted_StackSize));
+	gAtr_Retain_StackSize     = gJustPosted_StackSize;
+	gAtr_Retain_Duration      = duration;
+
 	StartAuction (stackStartingPrice, stackBuyoutPrice, duration, gJustPosted_StackSize, gJustPosted_NumStacks);
 
-	-- After creating auction(s), return to the inventory browser section
-	Atr_RestoreSellBrowserUI();
+	-- Keep sell controls active and visible (do not clear or hide)
+	if (Atr_SellControls) then Atr_SellControls:Show(); end
+	if (Atr_SellBrowser) then Atr_SellBrowser:Hide(); end
+	if (Atr_SellBrowser_Toggle) then Atr_SellBrowser_Toggle:SetText("Inventory"); end
 end
 
 
@@ -1672,13 +2053,19 @@ function Atr_OnAuctionMultiSellUpdate(...)
 
 	gMS_stacksPrev = stacksSoFar;
 
-	Atr_AddToScan (gJustPosted_ItemName, gJustPosted_StackSize, gJustPosted_BuyoutPrice, delta);
+	if (gJustPosted_ItemName and gJustPosted_ItemName ~= "" and gJustPosted_ItemName ~= "nil") then
+		Atr_AddToScan (gJustPosted_ItemName, gJustPosted_StackSize, gJustPosted_BuyoutPrice, delta);
+	end
 
 	if (stacksSoFar == stacksTotal) then
-		Atr_LogMsg (gJustPosted_ItemLink, gJustPosted_StackSize, gJustPosted_BuyoutPrice, stacksTotal);
-		Atr_AddHistoricalPrice (gJustPosted_ItemName, gJustPosted_BuyoutPrice / gJustPosted_StackSize, gJustPosted_StackSize, gJustPosted_ItemLink);
+		if (gJustPosted_ItemName and gJustPosted_ItemName ~= "" and gJustPosted_ItemName ~= "nil") then
+			Atr_LogMsg (gJustPosted_ItemLink, gJustPosted_StackSize, gJustPosted_BuyoutPrice, stacksTotal);
+			if (gJustPosted_StackSize and gJustPosted_StackSize > 0) then
+				Atr_AddHistoricalPrice (gJustPosted_ItemName, gJustPosted_BuyoutPrice / gJustPosted_StackSize, gJustPosted_StackSize, gJustPosted_ItemLink);
+			end
+		end
 		gAtr_SellTriggeredByAuctionator = false;     -- reset
-		Atr_RestoreSellBrowserUI();
+		Atr_OnAuctionCreated_Callback();
 	end
 
 end
@@ -1693,18 +2080,20 @@ function Atr_OnAuctionMultiSellFailure()
 	end
 
 	-- add one more.  no good reason other than it just seems to work
-	Atr_AddToScan (gJustPosted_ItemName, gJustPosted_StackSize, gJustPosted_BuyoutPrice, 1);
+	if (gJustPosted_ItemName and gJustPosted_ItemName ~= "" and gJustPosted_ItemName ~= "nil") then
+		Atr_AddToScan (gJustPosted_ItemName, gJustPosted_StackSize, gJustPosted_BuyoutPrice, 1);
 
-	Atr_LogMsg (gJustPosted_ItemLink, gJustPosted_StackSize, gJustPosted_BuyoutPrice, gMS_stacksPrev + 1);
-	Atr_AddHistoricalPrice (gJustPosted_ItemName, gJustPosted_BuyoutPrice / gJustPosted_StackSize, gJustPosted_StackSize, gJustPosted_ItemLink);
+		Atr_LogMsg (gJustPosted_ItemLink, gJustPosted_StackSize, gJustPosted_BuyoutPrice, gMS_stacksPrev + 1);
+		if (gJustPosted_StackSize and gJustPosted_StackSize > 0) then
+			Atr_AddHistoricalPrice (gJustPosted_ItemName, gJustPosted_BuyoutPrice / gJustPosted_StackSize, gJustPosted_StackSize, gJustPosted_ItemLink);
+		end
+	end
 
 	gAtr_SellTriggeredByAuctionator = false;     -- reset
 
 	if (gCurrentPane.activeScan) then
 		gCurrentPane.activeScan.whenScanned = 0;
 	end
-
-	Atr_RestoreSellBrowserUI();
 end
 
 
@@ -1722,12 +2111,12 @@ end
 function Atr_LogMsg (itemlink, itemcount, price, numstacks)
 
 	local logmsg = string.format (ZT("Auction created for %s"), itemlink);
-
+	
 	if (numstacks > 1) then
 		logmsg = string.format (ZT("%d auctions created for %s"), numstacks, itemlink);
 	end
-
-
+	
+	
 	if (itemcount > 1) then
 		logmsg = logmsg.."|cff00ddddx"..itemcount.."|r";
 	end
@@ -1737,7 +2126,7 @@ function Atr_LogMsg (itemlink, itemcount, price, numstacks)
 	if (numstacks > 1 and itemcount > 1) then
 		logmsg = logmsg.."  per stack";
 	end
-
+	
 
 	zc.msg_yellow (logmsg);
 
@@ -1748,7 +2137,7 @@ end
 function Atr_OnAuctionOwnedUpdate ()
 
 	gItemPostingInProgress = false;
-
+	
 	if (Atr_IsModeActiveAuctions()) then
 		gHlistNeedsUpdate = true;
 	end
@@ -1762,18 +2151,21 @@ function Atr_OnAuctionOwnedUpdate ()
 
 	if (gAtr_SellTriggeredByAuctionator) then
 
-		if (gJustPosted_ItemName) then
+		if (gJustPosted_ItemName and gJustPosted_ItemName ~= "" and gJustPosted_ItemName ~= "nil") then
 
 			if (gJustPosted_NumStacks == 1) then
 				Atr_LogMsg (gJustPosted_ItemLink, gJustPosted_StackSize, gJustPosted_BuyoutPrice, 1);
-				Atr_AddHistoricalPrice (gJustPosted_ItemName, gJustPosted_BuyoutPrice / gJustPosted_StackSize, gJustPosted_StackSize, gJustPosted_ItemLink);
+				if (gJustPosted_StackSize and gJustPosted_StackSize > 0) then
+					Atr_AddHistoricalPrice (gJustPosted_ItemName, gJustPosted_BuyoutPrice / gJustPosted_StackSize, gJustPosted_StackSize, gJustPosted_ItemLink);
+				end
 				Atr_AddToScan (gJustPosted_ItemName, gJustPosted_StackSize, gJustPosted_BuyoutPrice, 1);
 
 				gAtr_SellTriggeredByAuctionator = false;     -- reset
+				Atr_OnAuctionCreated_Callback();
 			end
 		end
 	end
-
+	
 end
 
 -----------------------------------------
@@ -1806,13 +2198,14 @@ function AuctionatorSubtractFromScan (itemName, stackSize, buyoutPrice, howMany)
 	if (howMany == nil) then
 		howMany = 1;
 	end
-
+	
 	local scan = Atr_FindScan (itemName);
 
-	for _ = 1, howMany do
+	local x;
+	for x = 1, howMany do
 		scan:SubtractScanItem (itemName, stackSize, buyoutPrice);
 	end
-
+	
 	scan:CondenseAndSort ();
 
 	gCurrentPane.UINeedsUpdate = true;
@@ -1823,7 +2216,7 @@ end
 
 function auctionator_ChatEdit_InsertLink(text)
 
-	if (AuctionFrame:IsShown() and IsShiftKeyDown() and Atr_IsTabSelected(BUY_TAB)) then
+	if (AuctionFrame:IsShown() and IsShiftKeyDown() and Atr_IsTabSelected(BUY_TAB)) then	
 		local item;
 		if ( strfind(text, "item:", 1, true) ) then
 			item = GetItemInfo(text);
@@ -1847,6 +2240,9 @@ function auctionator_ChatFrame_OnEvent(self, event, ...)
 
 	if (event == "CHAT_MSG_SYSTEM") then
 		if (msg == ERR_AUCTION_STARTED) then		-- absorb the Auction Created message
+			if (gAtr_Retain_Active and gAtr_AwaitingCreation) then
+				Atr_OnAuctionCreated_Callback();
+			end
 			return;
 		end
 		if (msg == ERR_AUCTION_REMOVED) then		-- absorb the Auction Cancelled message
@@ -1875,6 +2271,609 @@ end
 
 -----------------------------------------
 
+function Atr_SkinForElvUI()
+	if (not ElvUI) then return; end
+	local E = ElvUI[1];
+	if (not E or not E.GetModule) then return; end
+	local S = E:GetModule("Skins");
+	if (not S) then return; end
+
+	-- Skin tabs
+	if (AuctionFrame and AuctionFrame.numTabs) then
+		for i = 4, AuctionFrame.numTabs do
+			local tab = _G["AuctionFrameTab"..i];
+			if (tab and not tab.isSkinned and S.HandleTab) then
+				S:HandleTab(tab);
+				tab:ClearAllPoints();
+				tab:Point("TOPLEFT", _G["AuctionFrameTab"..(i - 1)], "TOPRIGHT", -15, 0);
+				tab.isSkinned = true;
+			end
+		end
+	end
+
+	-- Headings Bar
+	if (Atr_HeadingsBar) then
+		Atr_HeadingsBar:StripTextures();
+		if (Atr_HeadingsBar.SetTemplate) then Atr_HeadingsBar:SetTemplate("Default"); end
+		if (Atr_HeadingsBar.Height) then Atr_HeadingsBar:Height(20); end
+		Atr_HeadingsBar:ClearAllPoints();
+		if (Atr_Main_Panel and Atr_HeadingsBar.Point) then
+			Atr_HeadingsBar:Point("TOPLEFT", Atr_Main_Panel, "TOPLEFT", 6, -188);
+		elseif (Atr_Main_Panel) then
+			Atr_HeadingsBar:SetPoint("TOPLEFT", Atr_Main_Panel, "TOPLEFT", 6, -188);
+		end
+	end
+	if (Atr_Col1_Heading) then
+		Atr_Col1_Heading:ClearAllPoints();
+		if (Atr_Col1_Heading.Point) then
+			Atr_Col1_Heading:Point("LEFT", Atr_HeadingsBar, "LEFT", 40, 0);
+		else
+			Atr_Col1_Heading:SetPoint("LEFT", Atr_HeadingsBar, "LEFT", 40, 0);
+		end
+	end
+	if (Atr_Col3_Heading) then
+		Atr_Col3_Heading:ClearAllPoints();
+		if (Atr_Col3_Heading.Point) then
+			Atr_Col3_Heading:Point("LEFT", Atr_HeadingsBar, "LEFT", 175, 0);
+		else
+			Atr_Col3_Heading:SetPoint("LEFT", Atr_HeadingsBar, "LEFT", 175, 0);
+		end
+	end
+	if (Atr_Col4_Heading) then
+		Atr_Col4_Heading:ClearAllPoints();
+		if (Atr_Col4_Heading.Point) then
+			Atr_Col4_Heading:Point("LEFT", Atr_HeadingsBar, "LEFT", 500, 0);
+		else
+			Atr_Col4_Heading:SetPoint("LEFT", Atr_HeadingsBar, "LEFT", 500, 0);
+		end
+	end
+	if (Atr_Col1_Heading_Button and S.HandleButton) then
+		S:HandleButton(Atr_Col1_Heading_Button);
+		Atr_Col1_Heading_Button:StripTextures();
+		Atr_Col1_Heading_Button:ClearAllPoints();
+		if (Atr_Col1_Heading_Button.Point) then
+			Atr_Col1_Heading_Button:Point("LEFT", Atr_HeadingsBar, "LEFT", 40, 0);
+		else
+			Atr_Col1_Heading_Button:SetPoint("LEFT", Atr_HeadingsBar, "LEFT", 40, 0);
+		end
+		if (Atr_Col1_Heading_Button.Height) then Atr_Col1_Heading_Button:Height(20); end
+	end
+	if (Atr_Col3_Heading_Button and S.HandleButton) then
+		S:HandleButton(Atr_Col3_Heading_Button);
+		Atr_Col3_Heading_Button:StripTextures();
+		Atr_Col3_Heading_Button:ClearAllPoints();
+		if (Atr_Col3_Heading_Button.Point) then
+			Atr_Col3_Heading_Button:Point("LEFT", Atr_HeadingsBar, "LEFT", 172, 0);
+		else
+			Atr_Col3_Heading_Button:SetPoint("LEFT", Atr_HeadingsBar, "LEFT", 172, 0);
+		end
+		if (Atr_Col3_Heading_Button.Height) then Atr_Col3_Heading_Button:Height(20); end
+	end
+	if (Atr_Back_Button and S.HandleButton) then
+		S:HandleButton(Atr_Back_Button);
+		Atr_Back_Button:ClearAllPoints();
+		if (Atr_Back_Button.Point) then
+			Atr_Back_Button:Point("LEFT", Atr_HeadingsBar, "LEFT", 8, 0);
+		else
+			Atr_Back_Button:SetPoint("LEFT", Atr_HeadingsBar, "LEFT", 8, 0);
+		end
+		if (Atr_Back_Button.Height) then Atr_Back_Button:Height(18); end
+	end
+
+	-- List sub-tabs ("Current", "Past", "Other") anchored ABOVE the headings bar
+	if (Atr_ListTabs and Atr_HeadingsBar) then
+		Atr_ListTabs:ClearAllPoints();
+		if (Atr_ListTabs.Point) then
+			Atr_ListTabs:Point("BOTTOMRIGHT", Atr_HeadingsBar, "TOPRIGHT", 0, 1);
+		else
+			Atr_ListTabs:SetPoint("BOTTOMRIGHT", Atr_HeadingsBar, "TOPRIGHT", 0, 1);
+		end
+	end
+	for i = 1, 3 do
+		local tab = _G["Atr_ListTabsTab"..i];
+		if (tab) then
+			if (not tab.isSkinned and S.HandleTab) then
+				S:HandleTab(tab);
+				tab.isSkinned = true;
+			end
+			if (tab.Height) then tab:Height(22); end
+		end
+	end
+	if (Atr_ListTabsTab3 and Atr_ListTabs) then
+		Atr_ListTabsTab3:ClearAllPoints();
+		if (Atr_ListTabsTab3.Point) then
+			Atr_ListTabsTab3:Point("BOTTOMRIGHT", Atr_ListTabs, "BOTTOMRIGHT", -4, 0);
+		else
+			Atr_ListTabsTab3:SetPoint("BOTTOMRIGHT", Atr_ListTabs, "BOTTOMRIGHT", -4, 0);
+		end
+	end
+	if (Atr_ListTabsTab2 and Atr_ListTabsTab3) then
+		Atr_ListTabsTab2:ClearAllPoints();
+		if (Atr_ListTabsTab2.Point) then
+			Atr_ListTabsTab2:Point("TOPRIGHT", Atr_ListTabsTab3, "TOPLEFT", 15, 0);
+		else
+			Atr_ListTabsTab2:SetPoint("TOPRIGHT", Atr_ListTabsTab3, "TOPLEFT", 15, 0);
+		end
+	end
+	if (Atr_ListTabsTab1 and Atr_ListTabsTab2) then
+		Atr_ListTabsTab1:ClearAllPoints();
+		if (Atr_ListTabsTab1.Point) then
+			Atr_ListTabsTab1:Point("TOPRIGHT", Atr_ListTabsTab2, "TOPLEFT", 15, 0);
+		else
+			Atr_ListTabsTab1:SetPoint("TOPRIGHT", Atr_ListTabsTab2, "TOPLEFT", 15, 0);
+		end
+	end
+
+	-- Buttons
+	local buttons = {
+		"Atr_Search_Button", "Atr_Adv_Search_Button", "Atr_FullScanButton",
+		"Atr_CheckActiveButton", "Atr_CreateAuctionButton", "Atr_Buy1_Button",
+		"Atr_CancelSelectionButton", "Atr_AddToSListButton", "Atr_RemFromSListButton",
+		"Atr_NewSListButton", "Atr_DelSListButton", "Atr_SellBrowser_Toggle",
+		"Atr_Back_Button", "Auctionator1Button", "AuctionatorCloseButton",
+		"Atr_FullScanStartButton", "Atr_FullScanDone", "Atr_Adv_Search_ResetBut",
+		"Atr_Adv_Search_CancelBut", "Atr_Adv_Search_OKBut", "Atr_Buy_Confirm_OKBut",
+		"Atr_Buy_Confirm_CancelBut", "Atr_CheckActives_Yes_Button",
+		"Atr_CheckActives_No_Button", "Atr_Error_OK_Button",
+		"Atr_CancelUndercut_No_Button", "Atr_CancelUndercut_Yes_Button"
+	};
+	if (S.HandleButton) then
+		for _, name in ipairs(buttons) do
+			local btn = _G[name];
+			if (btn and not btn.isSkinned) then
+				S:HandleButton(btn);
+			end
+		end
+	end
+
+	-- EditBoxes
+	local editBoxes = {
+		"Atr_Search_Box", "Atr_Batch_NumAuctions", "Atr_Batch_Stacksize",
+		"Atr_StartingPriceGold", "Atr_StartingPriceSilver", "Atr_StartingPriceCopper",
+		"Atr_StackPriceGold", "Atr_StackPriceSilver", "Atr_StackPriceCopper",
+		"Atr_ItemPriceGold", "Atr_ItemPriceSilver", "Atr_ItemPriceCopper",
+		"Atr_Buy_Confirm_Numstacks", "Atr_AS_Searchtext", "Atr_AS_Minlevel", "Atr_AS_Maxlevel"
+	};
+	if (S.HandleEditBox) then
+		for _, name in ipairs(editBoxes) do
+			local eb = _G[name];
+			if (eb and not eb.isSkinned) then
+				S:HandleEditBox(eb);
+				eb:SetTextInsets(2, 2, -1, 1);
+			end
+		end
+	end
+
+	-- DropDowns
+	local dropDowns = {
+		"Atr_DropDown1", "Atr_DropDownSL", "Atr_Duration", "Atr_ASDD_Class", "Atr_ASDD_Subclass"
+	};
+	if (S.HandleDropDownBox) then
+		for _, name in ipairs(dropDowns) do
+			local dd = _G[name];
+			if (dd and not dd.isSkinned) then
+				S:HandleDropDownBox(dd);
+			end
+		end
+	end
+
+	-- Scrollbars
+	local scrollBars = {
+		"AuctionatorScrollFrameScrollBar", "Atr_Hlist_ScrollFrameScrollBar"
+	};
+	if (S.HandleScrollBar) then
+		for _, name in ipairs(scrollBars) do
+			local sb = _G[name];
+			if (sb and not sb.isSkinned) then
+				S:HandleScrollBar(sb);
+			end
+		end
+	end
+
+	-- Dialog Popups
+	local dialogs = {
+		"Atr_FullScanFrame", "Atr_Adv_Search_Dialog", "Atr_Buy_Confirm_Frame",
+		"Atr_CheckActives_Frame", "Atr_CancelAuction_Confirm_Frame", "Atr_Error_Frame", "Atr_Mask"
+	};
+	for _, name in ipairs(dialogs) do
+		local d = _G[name];
+		if (d and not d.isSkinned) then
+			d:StripTextures();
+			if (d.SetTemplate) then d:SetTemplate("Transparent"); end
+			d.isSkinned = true;
+		end
+	end
+
+	-- Item icon slots
+	if (Atr_SellControls_Tex and not Atr_SellControls_Tex.isSkinned) then
+		Atr_SellControls_Tex:StripTextures();
+		if (Atr_SellControls_Tex.SetTemplate) then Atr_SellControls_Tex:SetTemplate("Default", true); end
+		if (Atr_SellControls_Tex.StyleButton) then Atr_SellControls_Tex:StyleButton(nil, true); end
+		local tex = Atr_SellControls_Tex:GetNormalTexture();
+		if (tex and E.TexCoords) then
+			tex:SetTexCoord(unpack(E.TexCoords));
+			if (tex.SetInside) then tex:SetInside(); end
+		end
+		Atr_SellControls_Tex.isSkinned = true;
+	end
+
+	if (Atr_RecommendItem_Tex) then
+		Atr_RecommendItem_Tex:Hide();
+	end
+
+	-- Results list rows
+	for i = 1, 15 do
+		local entry = _G["AuctionatorEntry"..i];
+		if (entry and not entry.isSkinned) then
+			entry:StripTextures();
+			local highlight = entry:GetHighlightTexture();
+			if (highlight and E.Media and E.Media.Textures) then
+				highlight:SetTexture(E.Media.Textures.Highlight);
+				if (highlight.SetInside) then highlight:SetInside(); end
+				highlight:SetVertexColor(0.9, 0.9, 0.9, 0.35);
+			end
+			entry.isSkinned = true;
+		end
+	end
+	for i = 1, 20 do
+		local hEntry = _G["AuctionatorHEntry"..i] or _G["Atr_HEntry"..i];
+		if (hEntry and not hEntry.isSkinned) then
+			hEntry:StripTextures();
+			local highlight = hEntry:GetHighlightTexture();
+			if (highlight and E.Media and E.Media.Textures) then
+				highlight:SetTexture(E.Media.Textures.Highlight);
+				if (highlight.SetInside) then highlight:SetInside(); end
+				highlight:SetVertexColor(0.9, 0.9, 0.9, 0.35);
+			end
+			hEntry.isSkinned = true;
+		end
+	end
+
+	-- Align title to ElvUI standard
+	if (AuctionatorTitle and AuctionFrame) then
+		AuctionatorTitle:ClearAllPoints();
+		if (AuctionatorTitle.Point) then
+			AuctionatorTitle:Point("TOP", AuctionFrame, "TOP", 0, -5);
+		else
+			AuctionatorTitle:SetPoint("TOP", AuctionFrame, "TOP", 0, -5);
+		end
+	end
+
+	if (Atr_SellBrowser and not Atr_SellBrowser.isSkinned) then
+		Atr_SellBrowser:StripTextures();
+		if (Atr_SellBrowser.SetTemplate) then Atr_SellBrowser:SetTemplate("Transparent"); end
+		Atr_SellBrowser.isSkinned = true;
+	end
+
+	-- Shift Sell controls and Inventory browser up so they don't overlap bottom tabs
+	if (Atr_SellBrowser_Toggle and Atr_Main_Panel) then
+		Atr_SellBrowser_Toggle:ClearAllPoints();
+		if (Atr_SellBrowser_Toggle.Point) then
+			Atr_SellBrowser_Toggle:Point("TOPLEFT", Atr_Main_Panel, "TOPLEFT", -195, -36);
+		else
+			Atr_SellBrowser_Toggle:SetPoint("TOPLEFT", Atr_Main_Panel, "TOPLEFT", -195, -36);
+		end
+	end
+	if (Atr_SellControls and Atr_Main_Panel) then
+		Atr_SellControls:ClearAllPoints();
+		if (Atr_SellControls.Point) then
+			Atr_SellControls:Point("TOPLEFT", Atr_Main_Panel, "TOPLEFT", -193, -58);
+		else
+			Atr_SellControls:SetPoint("TOPLEFT", Atr_Main_Panel, "TOPLEFT", -193, -58);
+		end
+	end
+	if (Atr_SellBrowser and Atr_Main_Panel) then
+		Atr_SellBrowser:ClearAllPoints();
+		if (Atr_SellBrowser.Point) then
+			Atr_SellBrowser:Point("TOPLEFT", Atr_Main_Panel, "TOPLEFT", -193, -58);
+		else
+			Atr_SellBrowser:SetPoint("TOPLEFT", Atr_Main_Panel, "TOPLEFT", -193, -58);
+		end
+	end
+
+	-- Position Deposit text comfortably above the bottom tabs
+	if (Atr_Deposit_Text) then
+		Atr_Deposit_Text:ClearAllPoints();
+		if (Atr_Duration_Text) then
+			if (Atr_Deposit_Text.Point) then
+				Atr_Deposit_Text:Point("TOPLEFT", Atr_Duration_Text, "BOTTOMLEFT", 0, -14);
+			else
+				Atr_Deposit_Text:SetPoint("TOPLEFT", Atr_Duration_Text, "BOTTOMLEFT", 0, -14);
+			end
+		elseif (Atr_SellControls) then
+			if (Atr_Deposit_Text.Point) then
+				Atr_Deposit_Text:Point("TOPLEFT", Atr_SellControls, "TOPLEFT", 10, -326);
+			else
+				Atr_Deposit_Text:SetPoint("TOPLEFT", Atr_SellControls, "TOPLEFT", 10, -326);
+			end
+		end
+	end
+
+	-- Skin Shopping List items container
+	if (Atr_Hlist and not Atr_Hlist.isSkinned) then
+		Atr_Hlist:StripTextures();
+		if (Atr_Hlist.SetTemplate) then Atr_Hlist:SetTemplate("Transparent"); end
+		Atr_Hlist.isSkinned = true;
+	end
+
+	-- Position Shopping List buttons on Buy tab cleanly above player MoneyFrame
+	if (Atr_AddToSListButton and Atr_Main_Panel) then
+		Atr_AddToSListButton:ClearAllPoints();
+		if (Atr_AddToSListButton.Point) then
+			Atr_AddToSListButton:Point("TOPLEFT", Atr_Main_Panel, "TOPLEFT", -195, -282);
+		else
+			Atr_AddToSListButton:SetPoint("TOPLEFT", Atr_Main_Panel, "TOPLEFT", -195, -282);
+		end
+	end
+	if (Atr_RemFromSListButton and Atr_AddToSListButton) then
+		Atr_RemFromSListButton:ClearAllPoints();
+		if (Atr_RemFromSListButton.Point) then
+			Atr_RemFromSListButton:Point("TOPLEFT", Atr_AddToSListButton, "BOTTOMLEFT", 0, -2);
+		else
+			Atr_RemFromSListButton:SetPoint("TOPLEFT", Atr_AddToSListButton, "BOTTOMLEFT", 0, -2);
+		end
+	end
+	if (Atr_DelSListButton and Atr_RemFromSListButton) then
+		Atr_DelSListButton:ClearAllPoints();
+		if (Atr_DelSListButton.Point) then
+			Atr_DelSListButton:Point("TOPLEFT", Atr_RemFromSListButton, "BOTTOMLEFT", 0, -2);
+		else
+			Atr_DelSListButton:SetPoint("TOPLEFT", Atr_RemFromSListButton, "BOTTOMLEFT", 0, -2);
+		end
+	end
+	if (Atr_NewSListButton and Atr_DelSListButton) then
+		Atr_NewSListButton:ClearAllPoints();
+		if (Atr_NewSListButton.Point) then
+			Atr_NewSListButton:Point("TOPLEFT", Atr_DelSListButton, "BOTTOMLEFT", 0, -2);
+		else
+			Atr_NewSListButton:SetPoint("TOPLEFT", Atr_DelSListButton, "BOTTOMLEFT", 0, -2);
+		end
+	end
+
+	-- Position Options and Scan buttons at top right of Atr_Main_Panel
+	if (Auctionator1Button and Atr_Main_Panel) then
+		Auctionator1Button:ClearAllPoints();
+		if (Auctionator1Button.Point) then
+			Auctionator1Button:Point("TOPRIGHT", Atr_Main_Panel, "TOPRIGHT", 62, -40);
+		else
+			Auctionator1Button:SetPoint("TOPRIGHT", Atr_Main_Panel, "TOPRIGHT", 62, -40);
+		end
+	end
+	if (Atr_FullScanButton and Auctionator1Button) then
+		Atr_FullScanButton:ClearAllPoints();
+		if (Atr_FullScanButton.Point) then
+			Atr_FullScanButton:Point("RIGHT", Auctionator1Button, "LEFT", -5, 0);
+		else
+			Atr_FullScanButton:SetPoint("RIGHT", Auctionator1Button, "LEFT", -5, 0);
+		end
+	end
+
+	-- Position DropDown1 and CheckActiveButton on More tab
+	if (Atr_DropDown1 and Atr_Main_Panel) then
+		Atr_DropDown1:ClearAllPoints();
+		if (Atr_DropDown1.Point) then
+			Atr_DropDown1:Point("TOPLEFT", Atr_Main_Panel, "TOPLEFT", -195, -36);
+		else
+			Atr_DropDown1:SetPoint("TOPLEFT", Atr_Main_Panel, "TOPLEFT", -195, -36);
+		end
+	end
+	if (Atr_CheckActiveButton and Atr_Main_Panel) then
+		Atr_CheckActiveButton:ClearAllPoints();
+		if (Atr_CheckActiveButton.Point) then
+			Atr_CheckActiveButton:Point("TOPLEFT", Atr_Main_Panel, "TOPLEFT", -193, -375);
+			Atr_CheckActiveButton:Width(170);
+			Atr_CheckActiveButton:Height(22);
+		else
+			Atr_CheckActiveButton:SetPoint("TOPLEFT", Atr_Main_Panel, "TOPLEFT", -193, -375);
+			Atr_CheckActiveButton:SetWidth(170);
+			Atr_CheckActiveButton:SetHeight(22);
+		end
+	end
+
+	-- Center dialog popups on AuctionFrame
+	local function CenterDialog(dlg)
+		if (not dlg) then return; end
+		dlg:ClearAllPoints();
+		if (AuctionFrame and AuctionFrame:IsShown()) then
+			if (dlg.Point) then
+				dlg:Point("CENTER", AuctionFrame, "CENTER", 0, 0);
+			else
+				dlg:SetPoint("CENTER", AuctionFrame, "CENTER", 0, 0);
+			end
+		else
+			if (dlg.Point) then
+				dlg:Point("CENTER", UIParent, "CENTER", 0, 0);
+			else
+				dlg:SetPoint("CENTER", UIParent, "CENTER", 0, 0);
+			end
+		end
+	end
+
+	local centerList = {
+		"Atr_FullScanFrame", "Atr_Adv_Search_Dialog", "Atr_Buy_Confirm_Frame",
+		"Atr_CheckActives_Frame", "Atr_CancelAuction_Confirm_Frame", "Atr_Error_Frame"
+	};
+	for _, name in ipairs(centerList) do
+		local dlg = _G[name];
+		if (dlg) then
+			CenterDialog(dlg);
+			if (not dlg._atr_centeredHooked) then
+				hooksecurefunc(dlg, "Show", function(self)
+					CenterDialog(self);
+				end);
+				dlg._atr_centeredHooked = true;
+			end
+		end
+	end
+
+	Atr_SkinOptionsForElvUI();
+end
+
+-----------------------------------------
+
+function Atr_SkinOptionsForElvUI()
+	if (not ElvUI) then return; end
+	local E = ElvUI[1];
+	if (not E or not E.GetModule) then return; end
+	local S = E:GetModule("Skins");
+	if (not S) then return; end
+
+	local panels = {
+		"Atr_BasicOptionsFrame",
+		"Atr_TooltipsOptionsFrame",
+		"Atr_UCConfigFrame",
+		"Atr_StackingOptionsFrame",
+		"Atr_ScanningOptionsFrame",
+		"AuctionatorDescriptionFrame",
+		"Atr_MemorizeFrame"
+	};
+	for _, pName in ipairs(panels) do
+		local p = _G[pName];
+		if (p and not p.isSkinned) then
+			p:StripTextures();
+			if (pName == "Atr_MemorizeFrame") then
+				if (p.SetTemplate) then p:SetTemplate("Transparent"); end
+				p:ClearAllPoints();
+				if (InterfaceOptionsFrame) then
+					p:SetPoint("CENTER", InterfaceOptionsFrame, "CENTER", 0, 0);
+				else
+					p:SetPoint("CENTER", UIParent, "CENTER", 0, 0);
+				end
+			else
+				p:SetBackdrop(nil);
+			end
+			p.isSkinned = true;
+		end
+	end
+
+	-- Checkboxes
+	local checkBoxes = {
+		"AuctionatorOption_Enable_Alt_CB",
+		"AuctionatorOption_Open_All_Bags_CB",
+		"AuctionatorOption_Show_StartingPrice_CB",
+		"AuctionatorOption_Def_Duration_CB",
+		"ATR_tipsVendorOpt_CB",
+		"ATR_tipsAuctionOpt_CB",
+		"ATR_tipsDisenchantOpt_CB",
+		"Atr_ScanOption_FastScan_CB",
+		"Atr_ScanOption_VendorFallback_CB"
+	};
+	if (S.HandleCheckBox) then
+		for _, cbName in ipairs(checkBoxes) do
+			local cb = _G[cbName];
+			if (cb and not cb.isSkinned) then
+				S:HandleCheckBox(cb);
+				cb.isSkinned = true;
+			end
+		end
+	end
+
+	-- Radio Buttons
+	local radioButtons = {
+		"Atr_RB_S", "Atr_RB_M", "Atr_RB_L"
+	};
+	for _, rbName in ipairs(radioButtons) do
+		local rb = _G[rbName];
+		if (rb and not rb.isSkinned) then
+			if (S.HandleRadioButton) then
+				S:HandleRadioButton(rb);
+			elseif (S.HandleCheckBox) then
+				S:HandleCheckBox(rb);
+			end
+			rb.isSkinned = true;
+		end
+	end
+
+	-- DropDowns
+	local optDropDowns = {
+		"AuctionatorOption_Deftab",
+		"Atr_tipsShiftDD",
+		"Atr_deDetailsDD",
+		"Atr_Mem_DD_numStacks",
+		"Atr_scanLevelDD"
+	};
+	if (S.HandleDropDownBox) then
+		for _, ddName in ipairs(optDropDowns) do
+			local dd = _G[ddName];
+			if (dd and not dd.isSkinned) then
+				S:HandleDropDownBox(dd);
+				dd.isSkinned = true;
+			end
+		end
+	end
+
+	-- EditBoxes
+	local optEditBoxes = {
+		"Atr_Starting_Discount",
+		"Atr_Mem_EB_itemName",
+		"Atr_Mem_EB_stackSize"
+	};
+	local ucPrefixes = { "UC_5000000", "UC_1000000", "UC_200000", "UC_50000", "UC_10000", "UC_2000", "UC_500" };
+	for _, uc in ipairs(ucPrefixes) do
+		table.insert(optEditBoxes, uc.."_MoneyInputGold");
+		table.insert(optEditBoxes, uc.."_MoneyInputSilver");
+		table.insert(optEditBoxes, uc.."_MoneyInputCopper");
+	end
+
+	if (S.HandleEditBox) then
+		for _, ebName in ipairs(optEditBoxes) do
+			local eb = _G[ebName];
+			if (eb and not eb.isSkinned) then
+				S:HandleEditBox(eb);
+				eb:SetTextInsets(2, 2, -1, 1);
+				eb.isSkinned = true;
+			end
+		end
+	end
+
+	-- Buttons
+	local optButtons = {
+		"Atr_UCConfigFrame_Reset",
+		"Atr_StackingOptionsFrame_Edit",
+		"Atr_StackingOptionsFrame_New",
+		"Atr_Mem_Forget",
+		"Atr_Mem_Cancel",
+		"Atr_Mem_OK"
+	};
+	if (S.HandleButton) then
+		for _, btnName in ipairs(optButtons) do
+			local btn = _G[btnName];
+			if (btn and not btn.isSkinned) then
+				S:HandleButton(btn);
+				btn.isSkinned = true;
+			end
+		end
+	end
+
+	-- Scrollbar & Stacking container
+	if (Atr_Stacking_ScrollFrameScrollBar and S.HandleScrollBar and not Atr_Stacking_ScrollFrameScrollBar.isSkinned) then
+		S:HandleScrollBar(Atr_Stacking_ScrollFrameScrollBar);
+		Atr_Stacking_ScrollFrameScrollBar.isSkinned = true;
+	end
+	if (Atr_Stacking_List and not Atr_Stacking_List.isSkinned) then
+		Atr_Stacking_List:StripTextures();
+		if (Atr_Stacking_List.SetTemplate) then Atr_Stacking_List:SetTemplate("Transparent"); end
+		Atr_Stacking_List.isSkinned = true;
+	end
+
+	-- Stacking entries highlight styling
+	for n = 1, 12 do
+		local entry = _G["Atr_StackList"..n];
+		if (entry and not entry.isSkinned) then
+			entry:StripTextures();
+			local highlight = entry:GetHighlightTexture();
+			if (highlight and E.Media and E.Media.Textures) then
+				highlight:SetTexture(E.Media.Textures.Highlight);
+				if (highlight.SetInside) then highlight:SetInside(); end
+				highlight:SetVertexColor(0.9, 0.9, 0.9, 0.35);
+			end
+			entry.isSkinned = true;
+		end
+	end
+end
+
+-----------------------------------------
+
 function Atr_AddMainPanel ()
 
 	local frame = CreateFrame("FRAME", "Atr_Main_Panel", AuctionFrame, "Atr_Sell_Template");
@@ -1883,8 +2882,14 @@ function Atr_AddMainPanel ()
 	UIDropDownMenu_SetWidth (Atr_DropDownSL, 150);
 	UIDropDownMenu_JustifyText (Atr_DropDownSL, "CENTER");
 
+	UIDropDownMenu_SetWidth (Atr_DropDown1, 145);
+	UIDropDownMenu_JustifyText (Atr_DropDown1, "CENTER");
+
 	UIDropDownMenu_SetWidth (Atr_Duration, 95);
 
+	if (ElvUI) then
+		Atr_SkinForElvUI();
+	end
 end
 
 -----------------------------------------
@@ -1904,7 +2909,19 @@ function Atr_AddSellTab (tabtext, whichTab)
 
 	frame.auctionatorTab = whichTab;
 
-	frame:SetPoint("LEFT", _G["AuctionFrameTab"..n-1], "RIGHT", -8, 0);
+	if (ElvUI) then
+		local E = ElvUI[1];
+		local S = E and E.GetModule and E:GetModule("Skins");
+		if (S and S.HandleTab) then
+			S:HandleTab(frame);
+			frame:ClearAllPoints();
+			frame:Point("TOPLEFT", _G["AuctionFrameTab"..(n-1)], "TOPRIGHT", -15, 0);
+		else
+			frame:SetPoint("LEFT", _G["AuctionFrameTab"..n-1], "RIGHT", -8, 0);
+		end
+	else
+		frame:SetPoint("LEFT", _G["AuctionFrameTab"..n-1], "RIGHT", -8, 0);
+	end
 
 	PanelTemplates_SetNumTabs (AuctionFrame, n);
 	PanelTemplates_EnableTab  (AuctionFrame, n);
@@ -1920,7 +2937,7 @@ function Atr_HideElems (tt)
 		return;
 	end
 
-	for _,x in ipairs(tt) do
+	for i,x in ipairs(tt) do
 		x:Hide();
 	end
 end
@@ -1929,7 +2946,7 @@ end
 
 function Atr_ShowElems (tt)
 
-	for _,x in ipairs(tt) do
+	for i,x in ipairs(tt) do
 		x:Show();
 	end
 end
@@ -1939,8 +2956,15 @@ end
 
 -----------------------------------------
 
-function Atr_OnAuctionUpdate ()
+function Atr_OnAuctionUpdate (...)
 
+	if (Atr_TargetedScan_OnAuctionUpdate and Atr_TargetedScan_OnAuctionUpdate()) then
+		return;
+	end
+
+	if (Atr_SellLiveScan_OnAuctionUpdate and Atr_SellLiveScan_OnAuctionUpdate()) then
+		return;
+	end
 
 	if (gAtr_FullScanState == ATR_FS_STARTED) then
 		Atr_FullScanAnalyze();
@@ -1962,7 +2986,7 @@ function Atr_OnAuctionUpdate ()
 	if (gCurrentPane.activeSearch and gCurrentPane.activeSearch.processing_state == KM_POSTQUERY) then
 
 		local isDup = gCurrentPane.activeSearch:CheckForDuplicatePage ();
-
+		
 		if (not isDup) then
 
 			local done = gCurrentPane.activeSearch:AnalyzeResultsPage();
@@ -1994,18 +3018,18 @@ function Atr_OnSearchComplete ()
 	end
 
 	if (Atr_IsModeCreateAuction()) then
-
+			
 		gCurrentPane:SetToShowCurrent();
 
 		if (#gCurrentPane.activeScan.scanData == 0) then
 			gCurrentPane.hints = Atr_BuildHints (gCurrentPane.activeScan.itemName);
 			if (#gCurrentPane.hints > 0) then
-				gCurrentPane:SetToShowHints();
+				gCurrentPane:SetToShowHints();	
 				gCurrentPane.hintsIndex = 1;
 			end
 
 		end
-
+		
 		if (gCurrentPane:ShowCurrent()) then
 			Atr_FindBestCurrentAuction ();
 		end
@@ -2015,10 +3039,10 @@ function Atr_OnSearchComplete ()
 		if (Atr_IsModeActiveAuctions()) then
 			Atr_DisplayHlist();
 		end
-
+		
 		Atr_FindBestCurrentAuction ();
 	end
-
+	
     -- Refresh Buy tab UI when search completes. Use both the tab check and current pane
     -- identity to avoid missing the refresh if tab detection briefly fails.
     if (Atr_IsModeBuy() or (gCurrentPane == gShopPane)) then
@@ -2042,6 +3066,10 @@ end
 function Atr_ClearTop ()
 	Atr_HideElems (recommendElements);
 
+	if (Atr_SetSellWarning) then
+		Atr_SetSellWarning(nil);
+	end
+
 	if (AuctionatorMessageFrame) then
 		AuctionatorMessageFrame:Hide();
 		AuctionatorMessage2Frame:Hide();
@@ -2059,7 +3087,16 @@ function Atr_ClearList ()
 	Atr_Col1_Heading_Button:Hide();
 	Atr_Col3_Heading_Button:Hide();
 
+	local line;							-- 1 through 12 of our window to scroll
+
 	FauxScrollFrame_Update (AuctionatorScrollFrame, 0, 12, 16);
+	FauxScrollFrame_SetOffset (AuctionatorScrollFrame, 0);
+	if (AuctionatorScrollFrameScrollBar and AuctionatorScrollFrameScrollBar.SetValue) then
+		AuctionatorScrollFrameScrollBar:SetValue(0);
+	end
+	if (AuctionatorScrollFrame) then
+		AuctionatorScrollFrame._atr_maxOffsetRows = 0;
+	end
 
 	for line = 1,12 do
 		local lineEntry = _G["AuctionatorEntry"..line];
@@ -2082,17 +3119,15 @@ end
 -----------------------------------------
 
 function Atr_SetMessage (msg)
-	Atr_HideElems (recommendElements);
-
-	if (msg == nil or msg == "") then
-		if (AuctionatorMessageFrame) then
-			AuctionatorMessageFrame:Hide();
-			AuctionatorMessage2Frame:Hide();
-		end
+	if (not msg or msg == "") then
+		if (AuctionatorMessageFrame) then AuctionatorMessageFrame:Hide(); end
+		if (AuctionatorMessage2Frame) then AuctionatorMessage2Frame:Hide(); end
 		return;
 	end
 
-	if (gCurrentPane and gCurrentPane.activeSearch and gCurrentPane.activeSearch.searchText and gCurrentPane.activeSearch.searchText ~= "") then
+	Atr_HideElems (recommendElements);
+
+	if (gCurrentPane and gCurrentPane.activeSearch and gCurrentPane.activeSearch.searchText) then
 
 		Atr_ShowItemNameAndTexture (gCurrentPane.activeSearch.searchText);
 
@@ -2206,40 +3241,31 @@ function Atr_Condense_History (itemname)
 
 	local tempHistory = {};
 
-	local now			= time();
-	local nowt			= date("*t", now);
-
-	local absNowYear, absNowMonth, absNowDay = CalcAbsTimes (now, nowt);
+	local now = time();
+	local cutoff = 48 * 3600; -- 48 hours maximum retention
 
 	local n = 1;
+	local tag, hist, when, type, price, stacksize, numauctions;
 	for tag, hist in pairs (AUCTIONATOR_PRICING_HISTORY[itemname]) do
 		if (tag ~= "is") then
+			when, type, price, stacksize, numauctions = ParseHist (tag, hist);
 
-			local when, _, price, stacksize, numauctions = ParseHist (tag, hist);
-
-			local whnt = date("*t", when);
-
-			local absYear, absMonth, absDay	= CalcAbsTimes (when, whnt);
-
-			local newtag;
-			if (absNowYear - absYear >= 3) then
-				newtag = BuildHtag ("hy", whnt.year, 1, 1);
-			elseif (absNowMonth - absMonth >= 2) then
-				newtag = BuildHtag ("hm", whnt.year, whnt.month, 1);
-			elseif (absNowDay - absDay >= 2) then
-				newtag = BuildHtag ("hd", whnt.year, whnt.month, whnt.day);
-			else
-				newtag = tag;
+			-- Only retain entries within the 48-hour window
+			if (when and (now - when) <= cutoff and (now - when) >= 0) then
+				tempHistory[n] = {};
+				tempHistory[n].price		= price;
+				tempHistory[n].numauctions	= numauctions;
+				tempHistory[n].stacksize	= stacksize;
+				tempHistory[n].when			= when;
+				tempHistory[n].newtag		= tag;
+				n = n + 1;
 			end
-
-			tempHistory[n] = {};
-			tempHistory[n].price		= price;
-			tempHistory[n].numauctions	= numauctions;
-			tempHistory[n].stacksize	= stacksize;
-			tempHistory[n].when			= when;
-			tempHistory[n].newtag		= newtag;
-			n = n + 1;
 		end
+	end
+
+	if (#tempHistory == 0) then
+		AUCTIONATOR_PRICING_HISTORY[itemname] = nil;
+		return;
 	end
 
 	-- clear all the existing history
@@ -2251,6 +3277,8 @@ function Atr_Condense_History (itemname)
 
 	-- repopulate the history
 
+	local x;
+
 	for x = 1,#tempHistory do
 
 		local thist		= tempHistory[x];
@@ -2258,7 +3286,7 @@ function Atr_Condense_History (itemname)
 
 		if (AUCTIONATOR_PRICING_HISTORY[itemname][newtag] == nil) then
 
-			local _, type = ParseHtag (newtag);
+			local when, type = ParseHtag (newtag);
 
 			local count = thist.numauctions;
 			if (type == "hx") then
@@ -2271,12 +3299,48 @@ function Atr_Condense_History (itemname)
 
 			local hist = AUCTIONATOR_PRICING_HISTORY[itemname][newtag];
 
-			local _, _, price, _, numauctions = ParseHist (newtag, hist);
+			local when, type, price, stacksize, numauctions = ParseHist (newtag, hist);
 
 			local newNumAuctions = numauctions + thist.numauctions;
 			local newPrice		 = ((price * numauctions) + (thist.price * thist.numauctions)) / newNumAuctions;
 
 			AUCTIONATOR_PRICING_HISTORY[itemname][newtag] = tostring(newPrice)..":"..tostring(newNumAuctions);
+		end
+	end
+
+end
+
+-----------------------------------------
+
+function Atr_PrunePricingHistory ()
+
+	if (AUCTIONATOR_PRICING_HISTORY == nil) then
+		return;
+	end
+
+	local now = time();
+	local cutoff = 48 * 3600; -- 48 hours maximum retention
+	local itemname, itemhist;
+
+	for itemname, itemhist in pairs (AUCTIONATOR_PRICING_HISTORY) do
+		if (type (itemhist) == "table") then
+			local count = 0;
+			local tag, hist;
+			for tag, hist in pairs (itemhist) do
+				if (tag ~= "is") then
+					local when = ParseHist (tag, hist);
+					if (when and ((now - when) > cutoff or (now - when) < 0)) then
+						itemhist[tag] = nil;
+					else
+						count = count + 1;
+					end
+				end
+			end
+			if (count == 0) then
+				AUCTIONATOR_PRICING_HISTORY[itemname] = nil;
+			end
+		else
+			AUCTIONATOR_PRICING_HISTORY[itemname] = nil;
 		end
 	end
 
@@ -2291,7 +3355,7 @@ function Atr_Process_Historydata ()
 	if (gCurrentPane:IsScanEmpty()) then
 		return;
 	end
-
+	
 	local itemName = gCurrentPane.activeScan.itemName;
 
 	if (gCondensedThisSession[itemName] == nil) then
@@ -2307,6 +3371,7 @@ function Atr_Process_Historydata ()
 
 	if (AUCTIONATOR_PRICING_HISTORY[itemName]) then
 		local n = 1;
+		local tag, hist;
 		for tag, hist in pairs (AUCTIONATOR_PRICING_HISTORY[itemName]) do
 			if (tag ~= "is") then
 				local when, type, price, stacksize, numauctions = ParseHist (tag, hist);
@@ -2314,7 +3379,7 @@ function Atr_Process_Historydata ()
 				if (stacksize == 0) then
 					stacksize = numauctions;
 				end
-
+				
 				gCurrentPane.sortedHist[n]				= {};
 				gCurrentPane.sortedHist[n].itemPrice	= price;
 				gCurrentPane.sortedHist[n].buyoutPrice	= price * stacksize;
@@ -2342,11 +3407,13 @@ function Atr_GetMostRecentSale (itemName)
 
 	local recentPrice;
 	local recentWhen = 0;
-
+	
 	if (AUCTIONATOR_PRICING_HISTORY and AUCTIONATOR_PRICING_HISTORY[itemName]) then
+		local n = 1;
+		local tag, hist;
 		for tag, hist in pairs (AUCTIONATOR_PRICING_HISTORY[itemName]) do
 			if (tag ~= "is") then
-				local when, _, price = ParseHist (tag, hist);
+				local when, type, price = ParseHist (tag, hist);
 
 				if (when > recentWhen) then
 					recentPrice = price;
@@ -2368,7 +3435,7 @@ function Atr_ShowingSearchSummary ()
 	if (gCurrentPane.activeSearch and gCurrentPane.activeSearch.searchText ~= "" and gCurrentPane:IsScanEmpty() and gCurrentPane.activeSearch:NumScans() > 0) then
 		return true;
 	end
-
+	
 	return false;
 end
 
@@ -2378,7 +3445,7 @@ function Atr_ShowingCurrentAuctions ()
 	if (gCurrentPane) then
 		return gCurrentPane:ShowCurrent();
 	end
-
+	
 	return true;
 end
 
@@ -2388,7 +3455,7 @@ function Atr_ShowingHistory ()
 	if (gCurrentPane) then
 		return gCurrentPane:ShowHistory();
 	end
-
+	
 	return false;
 end
 
@@ -2398,7 +3465,7 @@ function Atr_ShowingHints ()
 	if (gCurrentPane) then
 		return gCurrentPane:ShowHints();
 	end
-
+	
 	return false;
 end
 
@@ -2414,52 +3481,52 @@ function Atr_UpdateRecommendation (updatePrices)
 
 	local basedata;
 
-	if (not Atr_ShowingSearchSummary()) then
-		if (Atr_ShowingCurrentAuctions()) then
+	if (Atr_ShowingSearchSummary()) then
+	
+	elseif (Atr_ShowingCurrentAuctions()) then
 
-			if (gCurrentPane:GetProcessingState() ~= KM_NULL_STATE) then
-				return;
+		if (gCurrentPane:GetProcessingState() ~= KM_NULL_STATE) then
+			return;
+		end
+
+		if (#gCurrentPane.activeScan.sortedData == 0) then
+			Atr_SetMessage (ZT("No current auctions found"));
+			return;
+		end
+
+		if (not gCurrentPane.currIndex) then
+			if (gCurrentPane.activeScan.numMatches == 0) then
+				Atr_SetMessage (ZT("No current auctions found\n\n(related auctions shown)"));
+			elseif (gCurrentPane.activeScan.numMatchesWithBuyout == 0) then
+				Atr_SetMessage (ZT("No current auctions with buyouts found"));
+			else
+				Atr_SetMessage ("");
 			end
+			return;
+		end
 
-			if (#gCurrentPane.activeScan.sortedData == 0) then
-				Atr_SetMessage (ZT("No current auctions found"));
-				return;
-			end
-
-			if (not gCurrentPane.currIndex) then
-				if (gCurrentPane.activeScan.numMatches == 0) then
-					Atr_SetMessage (ZT("No current auctions found\n\n(related auctions shown)"));
-				elseif (gCurrentPane.activeScan.numMatchesWithBuyout == 0) then
-					Atr_SetMessage (ZT("No current auctions with buyouts found"));
-				else
-					Atr_SetMessage ("");
-				end
-				return;
-			end
-
-			basedata = gCurrentPane.activeScan.sortedData[gCurrentPane.currIndex];
-
-		elseif (Atr_ShowingHistory()) then
-
-			basedata = zc.GetArrayElemOrFirst (gCurrentPane.sortedHist, gCurrentPane.histIndex);
-
-			if (basedata == nil) then
-				Atr_SetMessage (ZT("Auctionator has yet to record any auctions for this item"));
-				return;
-			end
-
-		else	-- hints
-
-			local data = zc.GetArrayElemOrFirst (gCurrentPane.hints, gCurrentPane.hintsIndex);
-
-			if (data) then
-				basedata = {};
-				basedata.itemPrice		= data.price;
-				basedata.buyoutPrice	= data.price;
-				basedata.stackSize		= 1;
-				basedata.sourceText		= data.text;
-				basedata.yours			= true;		-- so no discounting
-			end
+		basedata = gCurrentPane.activeScan.sortedData[gCurrentPane.currIndex];
+		
+	elseif (Atr_ShowingHistory()) then
+	
+		basedata = zc.GetArrayElemOrFirst (gCurrentPane.sortedHist, gCurrentPane.histIndex);
+		
+		if (basedata == nil) then
+			Atr_SetMessage (ZT("Auctionator has yet to record any auctions for this item"));
+			return;
+		end
+	
+	else	-- hints
+		
+		local data = zc.GetArrayElemOrFirst (gCurrentPane.hints, gCurrentPane.hintsIndex);
+		
+		if (data) then		
+			basedata = {};
+			basedata.itemPrice		= data.price;
+			basedata.buyoutPrice	= data.price;
+			basedata.stackSize		= 1;
+			basedata.sourceText		= data.text;
+			basedata.yours			= true;		-- so no discounting
 		end
 	end
 
@@ -2468,13 +3535,13 @@ function Atr_UpdateRecommendation (updatePrices)
 	end
 
 	local new_Item_BuyoutPrice;
-
+	
 	if (gItemPostingInProgress and gCurrentPane.itemLink == gJustPosted_ItemLink) then	-- handle the unusual case where server is still in the process of creating the last auction
 
 		new_Item_BuyoutPrice = gJustPosted_BuyoutPrice / gJustPosted_StackSize;
-
+		
 	elseif (basedata) then			-- the normal case
-
+	
 		new_Item_BuyoutPrice = basedata.itemPrice;
 
 		if (not basedata.yours and not basedata.altname) then
@@ -2485,7 +3552,7 @@ function Atr_UpdateRecommendation (updatePrices)
 	if (new_Item_BuyoutPrice == nil) then
 		return;
 	end
-
+	
 	local new_Item_StartPrice = Atr_CalcStartPrice (new_Item_BuyoutPrice);
 
 	Atr_ShowElems (recommendElements);
@@ -2505,7 +3572,7 @@ function Atr_UpdateRecommendation (updatePrices)
 		MoneyInputFrame_SetCopper (Atr_StartingPrice, 	new_Item_StartPrice * Atr_StackSize());
 		MoneyInputFrame_SetCopper (Atr_ItemPrice,		new_Item_BuyoutPrice);
 	end
-
+	
 	local cheapestStack = gCurrentPane.activeScan.bestPrices[Atr_StackSize()];
 
 	Atr_Recommend_Basis_Text:SetTextColor (1,1,1);
@@ -2535,12 +3602,12 @@ function Atr_StackPriceChangedFunc ()
 	local calculatedStackPrice = MoneyInputFrame_GetCopper(Atr_ItemPrice) * Atr_StackSize();
 
 	-- check to prevent looping
-
+	
 	if (calculatedStackPrice ~= new_Stack_BuyoutPrice) then
 		MoneyInputFrame_SetCopper (Atr_ItemPrice,		new_Item_BuyoutPrice);
 		MoneyInputFrame_SetCopper (Atr_StartingPrice,	new_Item_StartPrice * Atr_StackSize());
 	end
-
+	
 end
 
 -----------------------------------------
@@ -2549,11 +3616,11 @@ function Atr_ItemPriceChangedFunc ()
 
 	local new_Item_BuyoutPrice = MoneyInputFrame_GetCopper (Atr_ItemPrice);
 	local new_Item_StartPrice  = Atr_CalcStartPrice (new_Item_BuyoutPrice);
-
+	
 	local calculatedItemPrice = math.floor (MoneyInputFrame_GetCopper (Atr_StackPrice) / Atr_StackSize());
 
 	-- check to prevent looping
-
+	
 	if (calculatedItemPrice ~= new_Item_BuyoutPrice) then
 		MoneyInputFrame_SetCopper (Atr_StackPrice, 		new_Item_BuyoutPrice * Atr_StackSize());
 		MoneyInputFrame_SetCopper (Atr_StartingPrice,	new_Item_StartPrice  * Atr_StackSize());
@@ -2567,7 +3634,7 @@ function Atr_StackSizeChangedFunc ()
 
 	local item_BuyoutPrice		= MoneyInputFrame_GetCopper (Atr_ItemPrice);
 	local new_Item_StartPrice   = Atr_CalcStartPrice (item_BuyoutPrice);
-
+	
 	MoneyInputFrame_SetCopper (Atr_StackPrice, 		item_BuyoutPrice * Atr_StackSize());
 	MoneyInputFrame_SetCopper (Atr_StartingPrice,	new_Item_StartPrice  * Atr_StackSize());
 
@@ -2579,7 +3646,7 @@ end
 
 -----------------------------------------
 
-function Atr_NumAuctionsChangedFunc (_x)
+function Atr_NumAuctionsChangedFunc (x)
 
 --	Atr_MemorizeButton:Show();
 
@@ -2591,6 +3658,12 @@ end
 
 function Atr_SetTextureButton (elementName, count, itemlink)
 
+	if (elementName == "Atr_RecommendItem_Tex") then
+		local textureElement = _G[elementName];
+		if (textureElement) then textureElement:Hide(); end
+		return;
+	end
+
 	local texture = GetItemIcon (itemlink);
 
 	local textureElement = _G[elementName];
@@ -2599,8 +3672,38 @@ function Atr_SetTextureButton (elementName, count, itemlink)
 		textureElement:Show();
 		textureElement:SetNormalTexture (texture);
 		Atr_SetTextureButtonCount (elementName, count);
+
+		if (ElvUI and textureElement) then
+			local E = ElvUI[1];
+			if (not textureElement.isSkinned) then
+				textureElement:StripTextures();
+				if (textureElement.SetTemplate) then textureElement:SetTemplate("Default", true); end
+				if (textureElement.StyleButton) then textureElement:StyleButton(nil, true); end
+				textureElement.isSkinned = true;
+			end
+			local normal = textureElement:GetNormalTexture();
+			if (normal and E and E.TexCoords) then
+				normal:SetTexCoord(unpack(E.TexCoords));
+				if (normal.SetInside) then normal:SetInside(); end
+			end
+			if (itemlink and textureElement.SetBackdropBorderColor) then
+				local _, _, quality = GetItemInfo(itemlink);
+				if (quality and quality > 1) then
+					local r, g, b = GetItemQualityColor(quality);
+					textureElement:SetBackdropBorderColor(r, g, b);
+				elseif (E and E.media and E.media.bordercolor) then
+					textureElement:SetBackdropBorderColor(unpack(E.media.bordercolor));
+				end
+			end
+		end
 	else
 		Atr_SetTextureButtonCount (elementName, 0);
+		if (ElvUI and textureElement and textureElement.SetBackdropBorderColor) then
+			local E = ElvUI[1];
+			if (E and E.media and E.media.bordercolor) then
+				textureElement:SetBackdropBorderColor(unpack(E.media.bordercolor));
+			end
+		end
 	end
 
 end
@@ -2623,18 +3726,18 @@ end
 -----------------------------------------
 
 function Atr_ShowRecTooltip ()
-
+	
 	local link = gCurrentPane.activeScan.itemLink;
 	local num  = Atr_StackSize();
-
+	
 	if (not link) then
 		link = gJustPosted_ItemLink;
 		num  = gJustPosted_StackSize;
 	end
-
+	
 	if (link) then
 		if (num < 1) then num = 1; end;
-
+		
 		GameTooltip:SetOwner(Atr_RecommendItem_Tex, "ANCHOR_RIGHT");
 		GameTooltip:SetHyperlink (link, num);
 		gCurrentPane.tooltipvisible = true;
@@ -2645,7 +3748,7 @@ end
 -----------------------------------------
 
 function Atr_HideRecTooltip ()
-
+	
 	gCurrentPane.tooltipvisible = nil;
 	GameTooltip:Hide();
 
@@ -2673,6 +3776,8 @@ function Atr_OnAuctionHouseShow()
         pcall(function() Atr_AddMainPanel(); end)
     end
 
+    Atr_SwitchTo_OurItemOnClick();
+
 	if (AUCTIONATOR_DEFTAB == 1) then		Atr_SelectPane (SELL_TAB);	end
 	if (AUCTIONATOR_DEFTAB == 2) then		Atr_SelectPane (BUY_TAB);	end
 	if (AUCTIONATOR_DEFTAB == 3) then		Atr_SelectPane (MORE_TAB);	end
@@ -2695,6 +3800,13 @@ function Atr_OnAuctionHouseClosed()
     Atr_HideAllDialogs();
 
     Atr_CheckingActive_Finish ();
+
+    -- Reset auto-retain state on AH close
+    gAtr_Retain_Active = false;
+    gAtr_RepopulatingItem = false;
+    gAtr_AwaitingCreation = false;
+    gAtr_Retain_ItemName = nil;
+    gAtr_Retain_ItemLink = nil;
 
     -- removed leftover call to Atr_BagIC_Enable
     -- Atr_BagIC_Enable(false);
@@ -2747,9 +3859,10 @@ function Atr_OnWhoListUpdate()
 
 	if (gSendZoneMsgs) then
 		gSendZoneMsgs = false;
-
+		
 		local numWhos, totalCount = GetNumWhoResults();
-
+		local i;
+		
 		zc.md (numWhos.." out of "..totalCount.." users found");
 
 		for i = 1,numWhos do
@@ -2761,7 +3874,7 @@ function Atr_OnWhoListUpdate()
 			if (Atr_Levelinfo) then
 				Atr_Levelinfo[name] = level;
 			end
-
+			
 		end
 	end
 end
@@ -2777,10 +3890,12 @@ function Atr_OnUpdate(self, elapsed)
         return;
     end
     local searchActive = (gCurrentPane and gCurrentPane.activeSearch and gCurrentPane.activeSearch.processing_state and gCurrentPane.activeSearch.processing_state ~= KM_NULL_STATE);
+    local targetScanActive = (gAtr_TargetScan and gAtr_TargetScan.active);
+    local sellScanActive = (gAtr_SellLiveScan and gAtr_SellLiveScan.active);
     if (GetPlayerMapPosition("player") == nil and not ahVisible) then
         return; -- Skip during loading/zone transitions
     end
-    if (not searchActive) then
+    if (not searchActive and not targetScanActive and not sellScanActive) then
         if ((UnitOnTaxi and UnitOnTaxi("player")) or (not AuctionFrame or not AuctionFrame:IsShown())) then
             return; -- Skip when on taxi or when AH UI not visible and no active work
         end
@@ -2788,18 +3903,23 @@ function Atr_OnUpdate(self, elapsed)
 
     gAtr_ptime = gAtr_ptime and gAtr_ptime + elapsed or 0;
 
-    local buyActive = (Atr_Buy_IsActive and Atr_Buy_IsActive());
-    local activeWork = searchActive or buyActive;
-
     -- Only tick background tasks when the AH UI is visible or a search is active
-    if ((AuctionFrame and AuctionFrame:IsShown()) or activeWork) then
-        if (zc.periodic(self, "dcq_lastUpdate", 0.1, elapsed)) then
+    if ((AuctionFrame and AuctionFrame:IsShown()) or searchActive or targetScanActive or sellScanActive) then
+        if (Atr_TargetedScan_OnUpdate) then
+            Atr_TargetedScan_OnUpdate(elapsed);
+        end
+        if (Atr_SellLiveScan_OnUpdate) then
+            Atr_SellLiveScan_OnUpdate(elapsed);
+        end
+        if (zc.periodic(self, "dcq_lastUpdate", 0.1, elapsed)) then -- Increased from 0.05 to 0.1
             zc.CheckDeferredCall();
         end
         -- Avoid tooltip cache warmup while on taxi to prevent hitches
-        if (gAtr_dustCacheIndex > 0 and (not (UnitOnTaxi and UnitOnTaxi("player"))) and zc.periodic(self, "dust_lastUpdate", 0.2, elapsed)) then
+        if (gAtr_dustCacheIndex > 0 and (not (UnitOnTaxi and UnitOnTaxi("player"))) and zc.periodic(self, "dust_lastUpdate", 0.2, elapsed)) then -- Increased from 0.1 to 0.2
             Atr_GetNextDustIntoCache();
         end
+        local buyActive = (Atr_Buy_IsActive and Atr_Buy_IsActive());
+        local activeWork = searchActive or targetScanActive or sellScanActive or buyActive;
         local idleInterval = 0.2;
         if (activeWork and AUCTIONATOR_FAST_SCAN ~= 0) then
             idleInterval = 0.05;
@@ -2816,7 +3936,7 @@ end
 local verCheckMsgState = 0;
 -----------------------------------------
 
-function Atr_Idle(_self, _elapsed)
+function Atr_Idle(self, elapsed)
 
 
 	if (gCurrentPane and gCurrentPane.tooltipvisible) then
@@ -2827,14 +3947,14 @@ function Atr_Idle(_self, _elapsed)
 	if (gAtr_FullScanState ~= ATR_FS_NULL) then
 		Atr_FullScanFrameIdle();
 	end
-
+	
 	if (verCheckMsgState == 0) then
 		verCheckMsgState = time();
 	end
-
+	
 	if (verCheckMsgState > 1 and time() - verCheckMsgState > 5) then	-- wait 5 seconds
 		verCheckMsgState = 1;
-
+		
 		local guildname = GetGuildInfo ("player");
 		if (guildname) then
 			Atr_SendAddon_VREQ ("GUILD");
@@ -2854,12 +3974,12 @@ function Atr_Idle(_self, _elapsed)
         end
     end
 
-	if (gHentryTryAgain) then
+	if (gHentryTryAgain) then	
 		Atr_HEntryOnClick();
 		return;
 	end
 
-	if (gCurrentPane.activeSearch and gCurrentPane.activeSearch.processing_state == KM_PREQUERY) then		------- check whether to send a new auction query to get the next page -------
+	if (gCurrentPane and gCurrentPane.activeSearch and gCurrentPane.activeSearch.processing_state == KM_PREQUERY) then		------- check whether to send a new auction query to get the next page -------
 		gCurrentPane.activeSearch:Continue();
 	end
 
@@ -2901,12 +4021,12 @@ function Atr_Idle(_self, _elapsed)
 	Atr_UpdateUI ();
 
 	Atr_CheckingActiveIdle();
-
+	
 	Atr_Buy_Idle();
-
+	
 	if (gHideAPFrameCheck == nil) then	-- for the addon 'Auction Profit' (flags for efficiency so we only check one time)
 		gHideAPFrameCheck = true;
-		if (AP_Bid_MoneyFrame) then
+		if (AP_Bid_MoneyFrame) then	
 			AP_Bid_MoneyFrame:Hide();
 			AP_Buy_MoneyFrame:Hide();
 		end
@@ -2920,60 +4040,97 @@ local gPrevSellItemLink;
 -----------------------------------------
 
 function Atr_OnNewAuctionUpdate()
-
+	
 	if (not gAtr_ClickAuctionSell) then
 		gPrevSellItemLink = nil;
 		return;
 	end
-
+	
 --	zc.md ("gAtr_ClickAuctionSell:", gAtr_ClickAuctionSell);
-
+	
 	gAtr_ClickAuctionSell = false;
 
 	local auctionItemName, auctionCount, auctionLink = Atr_GetSellItemInfo();
 
+	if (gAtr_RepopulatingItem) then
+		gPrevSellItemLink = auctionLink;
+		gJustPosted_ItemName = nil;
+
+		gSellPane.totalItems = Atr_GetNumItemInBagsByID(auctionItemName, auctionLink);
+		gSellPane.fullStackSize = auctionLink and (select (8, GetItemInfo (auctionLink))) or 0;
+
+		local retainedStackSize = gAtr_Retain_StackSize or 1;
+		if (gSellPane.fullStackSize > 0 and retainedStackSize > gSellPane.fullStackSize) then
+			retainedStackSize = gSellPane.fullStackSize;
+		end
+
+		local maxStacks = 0;
+		if (retainedStackSize > 0) then
+			maxStacks = math.floor (gSellPane.totalItems / retainedStackSize);
+		end
+		local numStacks = 1;
+		if (maxStacks < 1) then
+			numStacks = 0;
+		end
+
+		Atr_SetInitialStacking (numStacks, retainedStackSize);
+
+		if (gAtr_Retain_StackPrice and gAtr_Retain_StackPrice > 0) then
+			MoneyInputFrame_SetCopper (Atr_StackPrice, gAtr_Retain_StackPrice);
+		end
+		if (gAtr_Retain_StartingPrice and gAtr_Retain_StartingPrice > 0) then
+			MoneyInputFrame_SetCopper (Atr_StartingPrice, gAtr_Retain_StartingPrice);
+		end
+		if (Atr_ItemPrice and gAtr_Retain_ItemPrice and gAtr_Retain_ItemPrice > 0) then
+			MoneyInputFrame_SetCopper (Atr_ItemPrice, gAtr_Retain_ItemPrice);
+		end
+		if (gAtr_Retain_Duration) then
+			UIDropDownMenu_SetSelectedValue(Atr_Duration, gAtr_Retain_Duration);
+		end
+
+		Atr_SetTextureButton ("Atr_SellControls_Tex", Atr_StackSize(), auctionLink);
+		Atr_SellControls_TexName:SetText (auctionItemName);
+
+		if (gCurrentPane.activeScan and gCurrentPane.activeScan.itemName == auctionItemName and not gCurrentPane:IsScanEmpty()) then
+			Atr_UpdateRecommendation (false);
+		else
+			gSellPane:DoSearch (auctionItemName, true, 20);
+		end
+
+		gAtr_RepopulatingItem = false;
+		gSellPane.UINeedsUpdate = true;
+		return;
+	end
+
+	-- Normal manual item change: reset retain mode
+	gAtr_Retain_Active = false;
+	gAtr_AwaitingCreation = false;
+
 	if (gPrevSellItemLink ~= auctionLink) then
 
 		gPrevSellItemLink = auctionLink;
-
+		
 		if (auctionLink) then
 			gJustPosted_ItemName = nil;
 			Atr_AddToItemLinkCache (auctionItemName, auctionLink);
 			Atr_ClearList();		-- better UE
 			gSellPane:SetToShowCurrent();
 		end
-
+		
 		MoneyInputFrame_SetCopper (Atr_StackPrice, 0);
 		MoneyInputFrame_SetCopper (Atr_StartingPrice,  0);
 		Atr_ResetDuration();
 
-		if (gJustPosted_ItemName == nil) then
-			local cacheHit = gSellPane:DoSearch (auctionItemName, true, 20);
-
-			gSellPane.totalItems	= Atr_GetNumItemInBags (auctionItemName);
-			gSellPane.fullStackSize = auctionLink and (select (8, GetItemInfo (auctionLink))) or 0;
-
-			local prefNumStacks, prefStackSize = Atr_GetSellStacking (auctionLink, auctionCount, gSellPane.totalItems);
-
-			if (time() - gAutoSingleton < 5) then
-				Atr_SetInitialStacking (1, 1);
-			else
-				Atr_SetInitialStacking (prefNumStacks, prefStackSize);
-			end
-
-			if (cacheHit) then
-				Atr_OnSearchComplete ();
-			end
-
-			Atr_SetTextureButton ("Atr_SellControls_Tex", Atr_StackSize(), auctionLink);
-			Atr_SellControls_TexName:SetText (auctionItemName);
+		if (gJustPosted_ItemName == nil and auctionItemName and auctionItemName ~= "") then
+			Atr_HandleSellItemSlotting (auctionItemName, auctionLink, auctionCount);
 		else
 			Atr_SetTextureButton ("Atr_SellControls_Tex", 0, nil);
 			Atr_SellControls_TexName:SetText ("");
+			if (Atr_SetSellWarning) then Atr_SetSellWarning(nil); end
 		end
-
+		
 	elseif (Atr_StackSize() ~= auctionCount) then
-
+	
 		local prefNumStacks, prefStackSize = Atr_GetSellStacking (auctionLink, auctionCount, gSellPane.totalItems);
 
 		Atr_SetInitialStacking (prefNumStacks, prefStackSize);
@@ -2983,17 +4140,265 @@ function Atr_OnNewAuctionUpdate()
 		Atr_FindBestCurrentAuction();
 		Atr_ResetDuration();
 	end
-
+		
 	gSellPane.UINeedsUpdate = true;
 
 end
+
+---------------------------------------------------------
+-- Sell Tab Live Pricing & Undercut Logic
+---------------------------------------------------------
+
+function Atr_CalculateSellBuyout(lowestBuyout, itemLink, itemName)
+	if (not lowestBuyout or lowestBuyout <= 0) then return 0; end
+
+	local vendorPrice = 0;
+	if (itemLink) then
+		vendorPrice = select(11, GetItemInfo(itemLink)) or 0;
+	elseif (itemName) then
+		vendorPrice = select(11, GetItemInfo(itemName)) or 0;
+	end
+
+	local undercutPrice;
+	-- Exact match if configured in options (e.g. AUCTIONATOR_SAVEDVARS._10000 == 0 or EXACT_MATCH == 1)
+	if (AUCTIONATOR_SAVEDVARS and (AUCTIONATOR_SAVEDVARS._10000 == 0 or AUCTIONATOR_SAVEDVARS.EXACT_MATCH == 1)) then
+		undercutPrice = lowestBuyout;
+	else
+		-- Lowest current live buyout minus 1 silver (100 copper)
+		local undercutCopper = 100;
+		if (AUCTIONATOR_SAVEDVARS and AUCTIONATOR_SAVEDVARS._10000 and AUCTIONATOR_SAVEDVARS._10000 > 0) then
+			undercutCopper = AUCTIONATOR_SAVEDVARS._10000;
+		end
+		undercutPrice = lowestBuyout - undercutCopper;
+		if (undercutPrice <= 0) then
+			undercutPrice = math.max(1, lowestBuyout - 1);
+		end
+	end
+
+	-- Never lower than vendor price
+	if (vendorPrice and vendorPrice > 0 and undercutPrice < vendorPrice) then
+		undercutPrice = vendorPrice;
+	end
+
+	return undercutPrice;
+end
+
+function Atr_ApplyHistoricalFallbackPrice(itemName, itemLink)
+	local hints = Atr_BuildHints and Atr_BuildHints(itemName);
+	local histPrice = 0;
+
+	if (hints and #hints > 0) then
+		for _, data in ipairs(hints) do
+			if (data and data.price and data.price > 0) then
+				histPrice = data.price;
+				break;
+			end
+		end
+	end
+
+	local vendorPrice = 0;
+	if (itemLink) then
+		vendorPrice = select(11, GetItemInfo(itemLink)) or 0;
+	elseif (itemName) then
+		vendorPrice = select(11, GetItemInfo(itemName)) or 0;
+	end
+
+	if (histPrice == 0 and vendorPrice > 0) then
+		histPrice = vendorPrice;
+	end
+
+	if (histPrice > 0) then
+		local stackSize = Atr_StackSize() > 0 and Atr_StackSize() or 1;
+		local startPrice = Atr_CalcStartPrice(histPrice);
+		if (vendorPrice > 0 and startPrice < vendorPrice) then startPrice = vendorPrice; end
+
+		MoneyInputFrame_SetCopper(Atr_StackPrice, histPrice * stackSize);
+		MoneyInputFrame_SetCopper(Atr_StartingPrice, startPrice * stackSize);
+		if (Atr_ItemPrice) then MoneyInputFrame_SetCopper(Atr_ItemPrice, histPrice); end
+
+		Atr_ShowElems(recommendElements);
+		if (AuctionatorMessageFrame) then AuctionatorMessageFrame:Hide(); end
+		if (AuctionatorMessage2Frame) then AuctionatorMessage2Frame:Hide(); end
+		Atr_Recommend_Text:SetText(ZT("Recommended Buyout Price"));
+		Atr_RecommendPerStack_Text:SetText(string.format(ZT("for your stack of %d"), stackSize));
+		if (itemLink) then
+			Atr_SetTextureButton("Atr_RecommendItem_Tex", stackSize, itemLink);
+		end
+		MoneyFrame_Update("Atr_RecommendPerItem_Price", zc.round(histPrice));
+		MoneyFrame_Update("Atr_RecommendPerStack_Price", zc.round(histPrice * stackSize));
+
+		Atr_Recommend_Basis_Text:SetTextColor(1.0, 0.82, 0.0);
+		Atr_Recommend_Basis_Text:SetText("No active auctions on AH (using historical price)");
+	end
+end
+
+function Atr_ApplyLiveLowestBuyoutPrice(curName, curLink, curCount, lowestBuyout, matchingAuctions)
+	if (not curName or not curLink) then return; end
+
+	if (AuctionatorMessageFrame) then AuctionatorMessageFrame:Hide(); end
+	if (AuctionatorMessage2Frame) then AuctionatorMessage2Frame:Hide(); end
+
+	if (lowestBuyout and lowestBuyout > 0) then
+		local sellBuyout = Atr_CalculateSellBuyout(lowestBuyout, curLink, curName);
+		local sellStart = Atr_CalcStartPrice(sellBuyout);
+		local vendorPrice = select(11, GetItemInfo(curLink)) or 0;
+		if (vendorPrice > 0 and sellStart < vendorPrice) then sellStart = vendorPrice; end
+
+		local stackSize = Atr_StackSize() > 0 and Atr_StackSize() or (curCount > 0 and curCount or 1);
+		MoneyInputFrame_SetCopper(Atr_StackPrice, sellBuyout * stackSize);
+		MoneyInputFrame_SetCopper(Atr_StartingPrice, sellStart * stackSize);
+		if (Atr_ItemPrice) then MoneyInputFrame_SetCopper(Atr_ItemPrice, sellBuyout); end
+
+		Atr_ShowElems(recommendElements);
+		Atr_Recommend_Text:SetText(ZT("Recommended Buyout Price"));
+		Atr_RecommendPerStack_Text:SetText(string.format(ZT("for your stack of %d"), stackSize));
+		Atr_SetTextureButton("Atr_RecommendItem_Tex", stackSize, curLink);
+		MoneyFrame_Update("Atr_RecommendPerItem_Price", zc.round(sellBuyout));
+		MoneyFrame_Update("Atr_RecommendPerStack_Price", zc.round(sellBuyout * stackSize));
+
+		Atr_Recommend_Basis_Text:SetTextColor(0.2, 1.0, 0.2);
+		Atr_Recommend_Basis_Text:SetText(string.format("|cff00ff00(live lowest buyout: %s)|r", Atr_FormatMoneyOrNone(lowestBuyout)));
+		if (Atr_SetSellWarning) then Atr_SetSellWarning(nil); end
+
+		-- Populate gSellPane scan data so current auctions display on the right
+		if (gSellPane) then
+			local scn = Atr_FindScanAndInit(curName);
+			if (matchingAuctions) then
+				for _, auc in ipairs(matchingAuctions) do
+					scn:AddScanItem(auc.name, auc.count, auc.buyoutPrice, auc.owner, 1, 0);
+				end
+			end
+			scn:CondenseAndSort();
+			scn.whenScanned = time();
+			gSellPane.activeScan = scn;
+			gSellPane:SetToShowCurrent();
+			Atr_FindBestCurrentAuction();
+			gSellPane.UINeedsUpdate = true;
+		end
+	else
+		Atr_ApplyHistoricalFallbackPrice(curName, curLink);
+		if (Atr_SetSellWarning) then
+			Atr_SetSellWarning("No active auctions on AH (using historical price)", "YELLOW");
+		end
+		if (gSellPane) then
+			local scn = Atr_FindScanAndInit(curName);
+			scn:CondenseAndSort();
+			scn.whenScanned = time();
+			gSellPane.activeScan = scn;
+			gSellPane:SetToShowCurrent();
+			gSellPane.UINeedsUpdate = true;
+		end
+	end
+end
+
+function Atr_HandleSellItemSlotting(auctionItemName, auctionLink, auctionCount)
+	if (not auctionItemName or auctionItemName == "" or not auctionLink) then
+		if (Atr_SetSellWarning) then Atr_SetSellWarning(nil); end
+		return;
+	end
+
+	if (auctionLink and Atr_GetNumItemInBagsByID) then
+		gSellPane.totalItems = Atr_GetNumItemInBagsByID(auctionItemName, auctionLink);
+	else
+		gSellPane.totalItems = Atr_GetNumItemInBags(auctionItemName);
+	end
+	gSellPane.fullStackSize = auctionLink and (select(8, GetItemInfo(auctionLink))) or 0;
+	local prefNumStacks, prefStackSize = Atr_GetSellStacking(auctionLink, auctionCount, gSellPane.totalItems);
+
+	if (time() - gAutoSingleton < 5) then
+		Atr_SetInitialStacking(1, 1);
+	else
+		Atr_SetInitialStacking(prefNumStacks, prefStackSize);
+	end
+
+	Atr_SetTextureButton("Atr_SellControls_Tex", Atr_StackSize(), auctionLink);
+	Atr_SellControls_TexName:SetText(auctionItemName);
+
+	local initialScan = Atr_FindScanAndInit(auctionItemName);
+	if (initialScan and initialScan.UpdateItemLink) then
+		initialScan:UpdateItemLink(auctionLink);
+	end
+	gSellPane.activeScan = initialScan;
+
+	-- Requirement 1: Check if an active/fresh price exists in AUCTIONATOR_PRICE_COMPARISON (<= 5 min old)
+	local cached = AUCTIONATOR_PRICE_COMPARISON and AUCTIONATOR_PRICE_COMPARISON[auctionItemName];
+	local isFresh = false;
+	if (cached and cached.scanTime and (time() - cached.scanTime <= 300)) then
+		isFresh = true;
+	end
+
+	if (isFresh and cached.lowestBuyout and cached.lowestBuyout > 0) then
+		local sellBuyout = Atr_CalculateSellBuyout(cached.lowestBuyout, auctionLink, auctionItemName);
+		local sellStart = Atr_CalcStartPrice(sellBuyout);
+		local vendorPrice = select(11, GetItemInfo(auctionLink)) or 0;
+		if (vendorPrice > 0 and sellStart < vendorPrice) then sellStart = vendorPrice; end
+
+		local stackSize = Atr_StackSize() > 0 and Atr_StackSize() or 1;
+		MoneyInputFrame_SetCopper(Atr_StackPrice, sellBuyout * stackSize);
+		MoneyInputFrame_SetCopper(Atr_StartingPrice, sellStart * stackSize);
+		if (Atr_ItemPrice) then MoneyInputFrame_SetCopper(Atr_ItemPrice, sellBuyout); end
+
+		Atr_ShowElems(recommendElements);
+		if (AuctionatorMessageFrame) then AuctionatorMessageFrame:Hide(); end
+		if (AuctionatorMessage2Frame) then AuctionatorMessage2Frame:Hide(); end
+		Atr_Recommend_Text:SetText(ZT("Recommended Buyout Price"));
+		Atr_RecommendPerStack_Text:SetText(string.format(ZT("for your stack of %d"), stackSize));
+		Atr_SetTextureButton("Atr_RecommendItem_Tex", stackSize, auctionLink);
+		MoneyFrame_Update("Atr_RecommendPerItem_Price", zc.round(sellBuyout));
+		MoneyFrame_Update("Atr_RecommendPerStack_Price", zc.round(sellBuyout * stackSize));
+
+		Atr_Recommend_Basis_Text:SetTextColor(0.2, 1.0, 0.2);
+		Atr_Recommend_Basis_Text:SetText(string.format("|cff00ff00(live lowest buyout: %s)|r", Atr_FormatMoneyOrNone(cached.lowestBuyout)));
+		if (Atr_SetSellWarning) then Atr_SetSellWarning(nil); end
+	elseif (isFresh and cached.totalAuctions == 0) then
+		Atr_ApplyHistoricalFallbackPrice(auctionItemName, auctionLink);
+		if (Atr_SetSellWarning) then
+			Atr_SetSellWarning("No active auctions on AH (using historical price)", "YELLOW");
+		end
+	else
+		-- Requirement 2: Trigger lightweight single-item page-0 live query!
+		if (Atr_StartSellLiveQuery) then
+			Atr_StartSellLiveQuery(auctionItemName, auctionLink);
+		else
+			Atr_ApplyHistoricalFallbackPrice(auctionItemName, auctionLink);
+		end
+	end
+end
+
+function Atr_GetSellPane()
+	return gSellPane;
+end
+
+function Atr_GetCurrentPane()
+	return gCurrentPane;
+end
+
+function Atr_GetShopPane()
+	return gShopPane;
+end
+
+function Atr_GetRecommendElements()
+	return recommendElements;
+end
+
+function Atr_ShowRecommendUI()
+	Atr_ShowElems(recommendElements);
+end
+
+function Atr_HideRecommendUI()
+	Atr_HideElems(recommendElements);
+end
+
+ATR_TAB_SELL = SELL_TAB;
+ATR_TAB_MORE = MORE_TAB;
+ATR_TAB_BUY  = BUY_TAB;
 
 ---------------------------------------------------------
 
 function Atr_UpdateUI ()
 
 	local needsUpdate = gCurrentPane.UINeedsUpdate;
-
+	
 	if (gCurrentPane.UINeedsUpdate) then
 
 		gCurrentPane.UINeedsUpdate = false;
@@ -3013,7 +4418,7 @@ function Atr_UpdateUI ()
 			PanelTemplates_SetTab(Atr_ListTabs, 3);
 			Atr_ShowHints();
 		end
-
+		
 		if (gCurrentPane:IsScanEmpty()) then
 			Atr_ListTabs:Hide();
 		else
@@ -3022,13 +4427,13 @@ function Atr_UpdateUI ()
 
 		Atr_SetMessage ("");
 		local scn = gCurrentPane.activeScan;
-
+		
 		if (Atr_IsModeCreateAuction()) then
-
+		
 			Atr_UpdateRecommendation (false);
 		else
 			Atr_HideElems (recommendElements);
-
+		
 			if (scn:IsNil()) then
 				Atr_ShowItemNameAndTexture (gCurrentPane.activeSearch.searchText);
 			else
@@ -3055,23 +4460,23 @@ function Atr_UpdateUI ()
 					end
 				end
 			end
-
+		
 		end
-
-
+		
+		
 		if (Atr_IsTabSelected(BUY_TAB) or (gCurrentPane == gShopPane)) then
             Atr_Shop_UpdateUI();
         end
-
+		
 	end
-
+	
 	-- update the hlist if needed
 
 	if (gHlistNeedsUpdate and Atr_IsModeActiveAuctions()) then
 		gHlistNeedsUpdate = false;
 		Atr_DisplayHlist();
 	end
-
+	
 	if (Atr_IsTabSelected(SELL_TAB)) then
 		Atr_UpdateUI_SellPane (needsUpdate);
 	end
@@ -3089,12 +4494,12 @@ function Atr_UpdateUI_SellPane (needsUpdate)
 		if (gCurrentPane.activeSearch and gCurrentPane.activeSearch.processing_state ~= KM_NULL_STATE) then
 			Atr_CreateAuctionButton:Disable();
 			Atr_FullScanButton:Disable();
-			Auctionator1Button:Disable();
+			Auctionator1Button:Disable();		
 			MoneyInputFrame_SetCopper (Atr_StartingPrice,  0);
 			return;
 		else
 			Atr_FullScanButton:Enable();
-			Auctionator1Button:Enable();
+			Auctionator1Button:Enable();		
 
 
 			if (Atr_Batch_Stacksize.oldStackSize ~= Atr_StackSize()) then
@@ -3104,7 +4509,7 @@ function Atr_UpdateUI_SellPane (needsUpdate)
 			end
 
 			Atr_StartingPriceDiscountText:SetText (ZT("Starting Price Discount")..":  "..AUCTIONATOR_SAVEDVARS.STARTING_DISCOUNT.."%");
-
+			
 			if (Atr_Batch_NumAuctions:GetNumber() < 2) then
 				Atr_Batch_Stacksize_Text:SetText (ZT("stack of"));
 				Atr_CreateAuctionButton:SetText (ZT("Create Auction"));
@@ -3126,19 +4531,21 @@ function Atr_UpdateUI_SellPane (needsUpdate)
 
 			Atr_SetTextureButton ("Atr_SellControls_Tex", Atr_StackSize(), Atr_GetItemLink(auctionItemName));
 
-
+			
 			local maxAuctions = 0;
 			if (Atr_StackSize() > 0) then
 				maxAuctions = math.floor (gCurrentPane.totalItems / Atr_StackSize());
 			end
-
+			
 			Atr_Batch_MaxAuctions_Text:SetText (ZT("max")..": "..maxAuctions);
 			Atr_Batch_MaxStacksize_Text:SetText (ZT("max")..": "..gCurrentPane.fullStackSize);
-
-			Atr_SetDepositText();
+			
+			Atr_SetDepositText();			
 		end
 
 		if (gJustPosted_ItemName ~= nil) then
+			if (AuctionatorMessageFrame) then AuctionatorMessageFrame:Hide(); end
+			if (AuctionatorMessage2Frame) then AuctionatorMessage2Frame:Hide(); end
 
 			Atr_Recommend_Text:SetText (string.format (ZT("Auction created for %s"), gJustPosted_ItemName));
 			MoneyFrame_Update ("Atr_RecommendPerStack_Price", gJustPosted_BuyoutPrice);
@@ -3152,39 +4559,42 @@ function Atr_UpdateUI_SellPane (needsUpdate)
 				Atr_HighlightEntry (gCurrentPane.histIndex);
 			end
 
-		elseif (gCurrentPane:IsScanEmpty()) then
+		elseif (auctionItemName == nil or auctionItemName == "") then
 			Atr_SetMessage (ZT("Drag an item you want to sell to this area."));
+		else
+			if (AuctionatorMessageFrame) then AuctionatorMessageFrame:Hide(); end
+			if (AuctionatorMessage2Frame) then AuctionatorMessage2Frame:Hide(); end
 		end
 	end
 
 	-- stuff we should do every time (not just when needsUpdate is true)
-
+	
 	local start		= MoneyInputFrame_GetCopper(Atr_StartingPrice);
 	local buyout	= MoneyInputFrame_GetCopper(Atr_StackPrice);
 
 	local pricesOK	= (start > 0 and (start <= buyout or buyout == 0) and (auctionItemName ~= nil));
-
+	
 	local numToSell = Atr_Batch_NumAuctions:GetNumber() * Atr_Batch_Stacksize:GetNumber();
 
 	zc.EnableDisable (Atr_CreateAuctionButton,	pricesOK and (numToSell <= gCurrentPane.totalItems));
-
+	
 end
 
 -----------------------------------------
 
 function Atr_SetDepositText()
-
+			
 	_, auctionCount = Atr_GetSellItemInfo();
-
+	
 	if (auctionCount > 0) then
 		local duration = UIDropDownMenu_GetSelectedValue(Atr_Duration);
-
+	
 		local deposit1 = CalculateAuctionDeposit (duration) / auctionCount;
 		local numAuctionString = "";
 		if (Atr_Batch_NumAuctions:GetNumber() > 1) then
 			numAuctionString = "  |cffff55ff x"..Atr_Batch_NumAuctions:GetNumber();
 		end
-
+		
 		Atr_Deposit_Text:SetText (ZT("Deposit")..":    "..zc.priceToMoneyString(deposit1 * Atr_StackSize(), true)..numAuctionString);
 	else
 		Atr_Deposit_Text:SetText ("");
@@ -3197,7 +4607,7 @@ end
 function Atr_BuildActiveAuctions ()
 
 	gActiveAuctions = {};
-
+	
 	local i = 1;
 	while (true) do
 		local name, _, count = GetAuctionItemInfo ("owner", i);
@@ -3212,7 +4622,7 @@ function Atr_BuildActiveAuctions ()
 				gActiveAuctions[name] = gActiveAuctions[name] + 1;
 			end
 		end
-
+		
 		i = i + 1;
 	end
 end
@@ -3224,19 +4634,19 @@ function Atr_GetUCIcon (itemName)
 	local icon = "|TInterface\\BUTTONS\\UI-PassiveHighlight:18:18:0:0|t "
 
 	local undercutFound = false;
-
+	
 	local scan = Atr_FindScan (itemName);
 	if (scan and scan.absoluteBest and scan.whenScanned ~= 0 and scan.yourBestPrice and scan.yourWorstPrice) then
-
+		
 		local absBestPrice = scan.absoluteBest.itemPrice;
-
+			
 		if (scan.yourBestPrice <= absBestPrice and scan.yourWorstPrice > absBestPrice) then
 			icon = "|TInterface\\AddOns\\Auctionator\\Images\\CrossAndCheck:18:18:0:0|t "
 			undercutFound = true;
 		elseif (scan.yourBestPrice <= absBestPrice) then
-			icon = "|TInterface\\RAIDFRAME\\ReadyCheck-Ready:18:18:0:0|t "
+			icon = "|TInterface\\RAIDFRAME\\\ReadyCheck-Ready:18:18:0:0|t "
 		else
-			icon = "|TInterface\\RAIDFRAME\\ReadyCheck-NotReady:18:18:0:0|t "
+			icon = "|TInterface\\RAIDFRAME\\\ReadyCheck-NotReady:18:18:0:0|t "
 			undercutFound = true;
 		end
 	end
@@ -3261,18 +4671,32 @@ function Atr_DisplayHlist ()
 	local doFull = (UIDropDownMenu_GetSelectedValue(Atr_DropDown1) == MODE_LIST_ALL);
 
 	Atr_BuildGlobalHistoryList (doFull);
-
+	
 	local numrows = #gHistoryItemList;
 
+	local line;							-- 1 through NN of our window to scroll
 	local dataOffset;					-- an index into our data calculated from the scroll offset
 
 	FauxScrollFrame_Update (Atr_Hlist_ScrollFrame, numrows, ITEM_HIST_NUM_LINES, 16);
 
+	local maxOffset = math.max(0, numrows - ITEM_HIST_NUM_LINES);
+	Atr_Hlist_ScrollFrame._atr_maxOffsetRows = maxOffset;
+	Atr_Hlist_ScrollFrame._atr_valueStep = 16;
+
+	local currentOffset = FauxScrollFrame_GetOffset(Atr_Hlist_ScrollFrame) or 0;
+	if currentOffset > maxOffset or currentOffset < 0 then
+		currentOffset = math.max(0, math.min(maxOffset, currentOffset));
+		FauxScrollFrame_SetOffset(Atr_Hlist_ScrollFrame, currentOffset);
+		if Atr_Hlist_ScrollFrameScrollBar and Atr_Hlist_ScrollFrameScrollBar.SetValue then
+			Atr_Hlist_ScrollFrameScrollBar:SetValue(currentOffset * 16);
+		end
+	end
+
+	gCurrentPane.hlistScrollOffset = currentOffset;
+
 	for line = 1,ITEM_HIST_NUM_LINES do
 
-		gCurrentPane.hlistScrollOffset = (FauxScrollFrame_GetOffset(Atr_Hlist_ScrollFrame) or 0);
-
-		dataOffset = line + gCurrentPane.hlistScrollOffset;
+		dataOffset = line + currentOffset;
 
 		local lineEntry = _G["AuctionatorHEntry"..line];
 
@@ -3285,7 +4709,7 @@ function Atr_DisplayHlist ()
 			local iName = gHistoryItemList[dataOffset];
 
 			local icon = "";
-
+			
 			if (not doFull) then
 				icon = Atr_GetUCIcon (iName);
 			end
@@ -3311,10 +4735,11 @@ end
 -----------------------------------------
 
 function Atr_ClearHlist ()
+	local line;
 	for line = 1,ITEM_HIST_NUM_LINES do
 		local lineEntry = _G["AuctionatorHEntry"..line];
 		lineEntry:Hide();
-
+		
 		local lineEntry_text = _G["AuctionatorHEntry"..line.."_EntryText"];
 		lineEntry_text:SetText		("");
 		lineEntry_text:SetTextColor	(.7,.7,.7);
@@ -3340,18 +4765,18 @@ function Atr_HEntryOnClick(self)
 
 	local _, itemLink;
 	local entryIndex = line:GetID();
-
+	
 	itemName = gHistoryItemList[entryIndex];
 
 	if (IsAltKeyDown() and Atr_IsModeActiveAuctions()) then
 		Atr_Cancel_Undercuts_OnClick (itemName)
 		return;
 	end
-
+	
 	if (AUCTIONATOR_PRICING_HISTORY[itemName]) then
 		local itemId, suffixId, uniqueId = strsplit(":", AUCTIONATOR_PRICING_HISTORY[itemName]["is"])
 
-		itemId = tonumber(itemId);
+		local itemId	= tonumber(itemId);
 
 		if (suffixId == nil) then	suffixId = 0;
 		else		 				suffixId = tonumber(suffixId);
@@ -3372,11 +4797,11 @@ function Atr_HEntryOnClick(self)
 			return;
 		end
 	end
-
+	
 	gCurrentPane.UINeedsUpdate = true;
-
+	
 	Atr_ClearAll();
-
+	
 	local cacheHit = gCurrentPane:DoSearch (itemName, true, 20);
 
 	Atr_Process_Historydata ();
@@ -3408,7 +4833,7 @@ function Atr_ShowWhichRB (id)
 	else
 		gCurrentPane:SetToShowHints();
 	end
-
+	
 	gCurrentPane.UINeedsUpdate = true;
 
 end
@@ -3433,10 +4858,20 @@ end
 
 function Atr_BuildHistItemText(data)
 
+	local stacktext = "";
+--	if (data.stackSize > 1) then
+--		stacktext = " (stack of "..data.stackSize..")";
+--	end
+
+	local now		= time();
 	local nowtime	= date ("*t");
 
 	local when		= data.when;
 	local whentime	= date ("*t", when);
+
+	local numauctions = data.stackSize;
+
+	local datestr = "";
 
 	if (data.type == "hy") then
 		return ZT("average of your auctions for").." "..whentime.year;
@@ -3470,7 +4905,7 @@ end
 function Atr_ShowLineTooltip (self)
 
 	local itemLink = self.itemLink;
-
+		
 	if (itemLink) then
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT", -280);
 		GameTooltip:SetHyperlink (itemLink, 1);
@@ -3479,7 +4914,7 @@ end
 
 -----------------------------------------
 
-function Atr_HideLineTooltip (_self)
+function Atr_HideLineTooltip (self)
 	GameTooltip:Hide();
 end
 
@@ -3535,17 +4970,30 @@ function Atr_ShowSearchSummary()
 		Atr_Col4_Heading:SetText ("");
 	end
 
-	local highIndex  = 0;
-	local line       = 0;                                                            -- 1 through N of our window to scroll
-	local dataOffset = (FauxScrollFrame_GetOffset(AuctionatorScrollFrame) or 0);           -- an index into our data calculated from the scroll offset
-
-    local visibleLines = 12;
-    if (Atr_IsTabSelected and (Atr_IsTabSelected(SELL_TAB) or Atr_IsTabSelected(BUY_TAB)) and AuctionatorScrollFrame and AuctionatorScrollFrame.GetHeight) then
-        local h = AuctionatorScrollFrame:GetHeight() or 196;
-        visibleLines = math.max(1, math.min(12, math.floor(h / 16)));
-    end
+	local visibleLines = 12;
+	if (Atr_IsTabSelected and (Atr_IsTabSelected(SELL_TAB) or Atr_IsTabSelected(BUY_TAB)) and AuctionatorScrollFrame and AuctionatorScrollFrame.GetHeight) then
+		local h = AuctionatorScrollFrame:GetHeight() or 196;
+		visibleLines = math.max(1, math.min(12, math.floor(h / 16)));
+	end
 
 	FauxScrollFrame_Update (AuctionatorScrollFrame, numrows, visibleLines, 16);
+
+	local maxOffset = math.max(0, numrows - visibleLines);
+	AuctionatorScrollFrame._atr_maxOffsetRows = maxOffset;
+	AuctionatorScrollFrame._atr_valueStep = 16;
+
+	local currentOffset = FauxScrollFrame_GetOffset(AuctionatorScrollFrame) or 0;
+	if currentOffset > maxOffset or currentOffset < 0 then
+		currentOffset = math.max(0, math.min(maxOffset, currentOffset));
+		FauxScrollFrame_SetOffset(AuctionatorScrollFrame, currentOffset);
+		if AuctionatorScrollFrameScrollBar and AuctionatorScrollFrameScrollBar.SetValue then
+			AuctionatorScrollFrameScrollBar:SetValue(currentOffset * 16);
+		end
+	end
+
+	local highIndex  = 0;
+	local line       = 0;                                                            -- 1 through N of our window to scroll
+	local dataOffset = currentOffset;                                                -- an index into our data calculated from the scroll offset
 
 	while (line < visibleLines) do
 
@@ -3557,11 +5005,11 @@ function Atr_ShowSearchSummary()
 		lineEntry:SetID(dataOffset);
 
 		local scn;
-
+		
 		if (gCurrentPane.activeSearch and gCurrentPane.activeSearch:NumSortedScans() > 0) then
 			scn = gCurrentPane.activeSearch.sortedScans[dataOffset];
 		end
-
+		
 		if (dataOffset > numrows or not scn) then
 
 			lineEntry:Hide();
@@ -3581,25 +5029,25 @@ function Atr_ShowSearchSummary()
 			lineEntry_stack:SetText	("");
 
 			lineEntry_text:GetParent():SetPoint ("LEFT", 157, 0);
-
+			
 			Atr_SetMFcolor (lineEntry_item_tag);
-
+			
 			lineEntry:Show();
 
 			lineEntry.itemLink = scn.itemLink;
-
+			
 			local r = scn.itemTextColor[1];
 			local g = scn.itemTextColor[2];
 			local b = scn.itemTextColor[3];
-
+			
 			lineEntry_text:SetTextColor (r, g, b);
 			lineEntry_stack:SetTextColor (1, 1, 1);
-
+			
 			local icon = Atr_GetUCIcon (scn.itemName);
-
+			
 			lineEntry_text:SetText (icon.."  "..scn.itemName);
 			lineEntry_stack:SetText (scn:GetNumAvailable().." "..ZT("available"));
-
+			
 			if (data == nil or data.buyoutPrice == 0) then
 				lineEntry_item:Hide();
 				lineEntry_itemtext:Show();
@@ -3609,7 +5057,7 @@ function Atr_ShowSearchSummary()
 				lineEntry_itemtext:Hide();
 				MoneyFrame_Update (lineEntry_item_tag, zc.round(data.buyoutPrice/data.stackSize) );
 			end
-
+			
 			if (zc.StringSame (scn.itemName , gCurrentPane.SS_hilite_itemName)) then
 				highIndex = dataOffset;
 			end
@@ -3617,7 +5065,7 @@ function Atr_ShowSearchSummary()
 
 		end
 	end
-
+	
     -- Hide any extra rows beyond visibleLines on SELL/BUY so they don't bleed outside
     if (Atr_IsTabSelected and (Atr_IsTabSelected(SELL_TAB) or Atr_IsTabSelected(BUY_TAB))) then
         for i = visibleLines + 1, 15 do
@@ -3657,16 +5105,29 @@ function Atr_ShowCurrentAuctions()
 		Atr_Col4_Heading:SetText ("");
 	end
 
-	local line		 = 0;															-- 1 through N of our window to scroll
-	local dataOffset = (FauxScrollFrame_GetOffset(AuctionatorScrollFrame) or 0);			-- an index into our data calculated from the scroll offset
-
-    local visibleLines = 12;
-    if (Atr_IsTabSelected and (Atr_IsTabSelected(SELL_TAB) or Atr_IsTabSelected(BUY_TAB)) and AuctionatorScrollFrame and AuctionatorScrollFrame.GetHeight) then
-        local h = AuctionatorScrollFrame:GetHeight() or 196;
-        visibleLines = math.max(1, math.min(12, math.floor(h / 16)));
-    end
+	local visibleLines = 12;
+	if (Atr_IsTabSelected and (Atr_IsTabSelected(SELL_TAB) or Atr_IsTabSelected(BUY_TAB)) and AuctionatorScrollFrame and AuctionatorScrollFrame.GetHeight) then
+		local h = AuctionatorScrollFrame:GetHeight() or 196;
+		visibleLines = math.max(1, math.min(12, math.floor(h / 16)));
+	end
 
 	FauxScrollFrame_Update (AuctionatorScrollFrame, numrows, visibleLines, 16);
+
+	local maxOffset = math.max(0, numrows - visibleLines);
+	AuctionatorScrollFrame._atr_maxOffsetRows = maxOffset;
+	AuctionatorScrollFrame._atr_valueStep = 16;
+
+	local currentOffset = FauxScrollFrame_GetOffset(AuctionatorScrollFrame) or 0;
+	if currentOffset > maxOffset or currentOffset < 0 then
+		currentOffset = math.max(0, math.min(maxOffset, currentOffset));
+		FauxScrollFrame_SetOffset(AuctionatorScrollFrame, currentOffset);
+		if AuctionatorScrollFrameScrollBar and AuctionatorScrollFrameScrollBar.SetValue then
+			AuctionatorScrollFrameScrollBar:SetValue(currentOffset * 16);
+		end
+	end
+
+	local line		 = 0;															-- 1 through N of our window to scroll
+	local dataOffset = currentOffset;												-- an index into our data calculated from the scroll offset
 
 	while (line < visibleLines) do
 
@@ -3700,20 +5161,21 @@ function Atr_ShowCurrentAuctions()
 			lineEntry_text:GetParent():SetPoint ("LEFT", 172, 0);
 
 			Atr_SetMFcolor (lineEntry_item_tag);
+			
+			local entrytext = "";
 
 			if (data.type == "n") then
 
 				lineEntry:Show();
 
-				local entrytext;
 				if (data.count == 1) then
 					entrytext = string.format ("%i %s %i", data.count, ZT ("stack of"), data.stackSize);
 				else
 					entrytext = string.format ("%i %s %i", data.count, ZT ("stacks of"), data.stackSize);
 				end
-
+				
 				lineEntry_text:SetTextColor (0.6, 0.6, 0.6);
-
+				
 				if ( data.stackSize == Atr_StackSize() or Atr_StackSize() == 0 or gCurrentPane ~= gSellPane) then
 					lineEntry_text:SetTextColor (1.0, 1.0, 1.0);
 				end
@@ -3740,14 +5202,14 @@ function Atr_ShowCurrentAuctions()
 						lineEntry_stack:SetTextColor (0.6, 0.6, 0.6);
 					end
 				end
-
+			
 			else
 				zc.msg_red ("Unknown datatype:");
 				zc.msg_red (data.type);
 			end
 		end
 	end
-
+	
     -- Hide any extra rows beyond visibleLines on SELL/BUY so they don't bleed outside
     if (Atr_IsTabSelected and (Atr_IsTabSelected(SELL_TAB) or Atr_IsTabSelected(BUY_TAB))) then
         for i = visibleLines + 1, 15 do
@@ -3767,7 +5229,7 @@ function Atr_ShowHistory ()
 		Atr_Process_Historydata ();
 		Atr_FindBestHistoricalAuction ();
 	end
-
+		
 	Atr_Col1_Heading:Hide();
 	Atr_Col3_Heading:Hide();
 	Atr_Col4_Heading:Hide();
@@ -3783,13 +5245,27 @@ function Atr_ShowHistory ()
 		Atr_Col3_Heading:Show();
 	end
 
+	local line;							-- 1 through 12 of our window to scroll
 	local dataOffset;					-- an index into our data calculated from the scroll offset
 
 	FauxScrollFrame_Update (AuctionatorScrollFrame, numrows, 12, 16);
 
+	local maxOffset = math.max(0, numrows - 12);
+	AuctionatorScrollFrame._atr_maxOffsetRows = maxOffset;
+	AuctionatorScrollFrame._atr_valueStep = 16;
+
+	local currentOffset = FauxScrollFrame_GetOffset(AuctionatorScrollFrame) or 0;
+	if currentOffset > maxOffset or currentOffset < 0 then
+		currentOffset = math.max(0, math.min(maxOffset, currentOffset));
+		FauxScrollFrame_SetOffset(AuctionatorScrollFrame, currentOffset);
+		if AuctionatorScrollFrameScrollBar and AuctionatorScrollFrameScrollBar.SetValue then
+			AuctionatorScrollFrameScrollBar:SetValue(currentOffset * 16);
+		end
+	end
+
 	for line = 1,12 do
 
-		dataOffset = line + (FauxScrollFrame_GetOffset(AuctionatorScrollFrame) or 0);
+		dataOffset = line + currentOffset;
 
 		local lineEntry = _G["AuctionatorEntry"..line];
 
@@ -3836,7 +5312,7 @@ end
 function Atr_FindBestCurrentAuction()
 
 	local scan = gCurrentPane.activeScan;
-
+	
 	if		(Atr_IsModeCreateAuction()) then	gCurrentPane.currIndex = scan:FindCheapest ();
 	elseif	(Atr_IsModeBuy()) then				gCurrentPane.currIndex = scan:FindCheapest ();
 	else										gCurrentPane.currIndex = scan:FindMatchByYours ();
@@ -3859,6 +5335,8 @@ end
 
 function Atr_HighlightEntry(entryIndex)
 
+	local line;				-- 1 through 12 of our window to scroll
+
 	for line = 1,12 do
 
 		local lineEntry = _G["AuctionatorEntry"..line];
@@ -3873,13 +5351,13 @@ function Atr_HighlightEntry(entryIndex)
 	local doEnableCancel = false;
 	local doEnableBuy = false;
 	local data;
-
+	
 	if (Atr_ShowingCurrentAuctions() and entryIndex ~= nil and entryIndex > 0 and entryIndex <= #gCurrentPane.activeScan.sortedData) then
 		data = gCurrentPane.activeScan.sortedData[entryIndex];
 		if (data.yours) then
 			doEnableCancel = true;
 		end
-
+		
 		if (not data.yours and not data.altname and data.buyoutPrice > 0) then
 			doEnableBuy = true;
 		end
@@ -3887,7 +5365,7 @@ function Atr_HighlightEntry(entryIndex)
 
 	Atr_Buy1_Button:Disable();
 	Atr_CancelSelectionButton:Disable();
-
+	
 	if (doEnableCancel) then
 		Atr_CancelSelectionButton:Enable();
 
@@ -3901,7 +5379,7 @@ function Atr_HighlightEntry(entryIndex)
 	if (doEnableBuy) then
 		Atr_Buy1_Button:Enable();
 	end
-
+	
 end
 
 -----------------------------------------
@@ -3912,20 +5390,19 @@ function Atr_EntryOnClick(entry)
 
 	local entryIndex = entry:GetID();
 
-	if (not Atr_ShowingSearchSummary()) then
-		if (Atr_ShowingCurrentAuctions()) then
-			gCurrentPane.currIndex = entryIndex;
-		elseif (Atr_ShowingHistory()) then
-			gCurrentPane.histIndex = entryIndex;
-		else
-			gCurrentPane.hintsIndex = entryIndex;
-		end
+	if     (Atr_ShowingSearchSummary()) 	then	
+	elseif (Atr_ShowingCurrentAuctions())	then		gCurrentPane.currIndex = entryIndex;
+	elseif (Atr_ShowingHistory())			then		gCurrentPane.histIndex = entryIndex;
+	else												gCurrentPane.hintsIndex = entryIndex;
 	end
 
 	if (Atr_ShowingSearchSummary()) then
 		local scn = gCurrentPane.activeSearch.sortedScans[entryIndex];
 
 		FauxScrollFrame_SetOffset (AuctionatorScrollFrame, 0);
+		if (AuctionatorScrollFrameScrollBar and AuctionatorScrollFrameScrollBar.SetValue) then
+			AuctionatorScrollFrameScrollBar:SetValue(0);
+		end
 		gCurrentPane.activeScan = scn;
 		gCurrentPane.currIndex = scn:FindMatchByYours ();
 		if (gCurrentPane.currIndex == nil) then
@@ -3956,17 +5433,17 @@ end
 function Atr_GetNumItemInBags (theItemName)
 
 	local numItems = 0;
-	local bagID, numslots;
-
+	local b, bagID, slotID, numslots;
+	
 	for b = 1, #kBagIDs do
 		bagID = kBagIDs[b];
-
+		
 		numslots = GetContainerNumSlots (bagID);
 		for slotID = 1,numslots do
 			local itemLink = GetContainerItemLink(bagID, slotID);
 			if (itemLink) then
 				local itemName				= GetItemInfo(itemLink);
-				local _, itemCount	= GetContainerItemInfo(bagID, slotID);
+				local texture, itemCount	= GetContainerItemInfo(bagID, slotID);
 
 				if (itemName == theItemName) then
 					numItems = numItems + itemCount;
@@ -3988,7 +5465,7 @@ function Atr_DoesAuctionMatch (list, i, name, buyout, stacksize)
 	if (aname and aname == name and abuyout == buyout and astacksize == stacksize) then
 		return true;
 	end
-
+	
 	return false;
 
 end
@@ -4010,12 +5487,12 @@ function Atr_Clear_Owner_Item_Indices()
 end
 
 
-
+	
 
 -----------------------------------------
 
 function Atr_LogCancelAuction(numCancelled, itemLink, stackSize)
-
+	
 	local SSstring = "";
 	if (stackSize and stackSize > 1) then
 		SSstring = "|cff00ddddx"..stackSize;
@@ -4026,7 +5503,7 @@ function Atr_LogCancelAuction(numCancelled, itemLink, stackSize)
 	elseif (numCancelled == 1) then
 		zc.msg_yellow (ZT("Auction cancelled for ")..itemLink..SSstring);
 	end
-
+	
 end
 
 -----------------------------------------
@@ -4036,7 +5513,7 @@ function Atr_CancelSelection_OnClick()
 	if (not Atr_ShowingCurrentAuctions()) then
 		return;
 	end
-
+	
 	Atr_CancelAuction_ByIndex (gCurrentPane.currIndex);
 end
 
@@ -4053,14 +5530,15 @@ function Atr_CancelAuction_ByIndex(index)
 	local numCancelled	= 0;
 	local itemLink		= gCurrentPane.activeScan.itemLink;
 	local itemName		= gCurrentPane.activeScan.itemName;
-
+	
 	-- build a list of indices if we don't currently have one
 
 	if (#gAtr_Owner_Item_Indices == 0) then
 
 		local numInList = GetNumAuctionItems ("owner");
+		local i;
 		local x = 1;
-
+		
 		for i = 1,numInList do
 
 			if (Atr_DoesAuctionMatch ("owner", i, itemName, data.buyoutPrice, data.stackSize)) then
@@ -4069,17 +5547,17 @@ function Atr_CancelAuction_ByIndex(index)
 			end
 		end
 	end
-
+	
 	-- cancel the last item in the list and remove it
 
 	local numInMatchList = #gAtr_Owner_Item_Indices;
 
 	for x = numInMatchList,1,-1 do
-
+	
 		i = gAtr_Owner_Item_Indices[x];
-
+		
 		table.remove (gAtr_Owner_Item_Indices);
-
+		
 		if (Atr_DoesAuctionMatch ("owner", i, itemName, data.buyoutPrice, data.stackSize)) then
 			Atr_CancelAuction (i);
 			numCancelled = numCancelled + 1;
@@ -4095,7 +5573,7 @@ end
 
 function Atr_StackingPrefs_Init ()
 
-	AUCTIONATOR_STACKING_PREFS = {};
+	AUCTIONATOR_STACKING_PREFS = {};                
 end
 
 -----------------------------------------
@@ -4104,7 +5582,7 @@ function Atr_Has_StackingPrefs (key)
 
 	local lkey = key:lower();
 
-	return (AUCTIONATOR_STACKING_PREFS[lkey] ~= nil);
+	return (AUCTIONATOR_STACKING_PREFS[lkey] ~= nil);            
 end
 
 -----------------------------------------
@@ -4113,7 +5591,7 @@ function Atr_Clear_StackingPrefs (key)
 
 	local lkey = key:lower();
 
-	AUCTIONATOR_STACKING_PREFS[lkey] = nil;
+	AUCTIONATOR_STACKING_PREFS[lkey] = nil;            
 end
 
 -----------------------------------------
@@ -4123,7 +5601,7 @@ function Atr_Get_StackingPrefs (key)
 	local lkey = key:lower();
 
 	if (Atr_Has_StackingPrefs(lkey)) then
-		return AUCTIONATOR_STACKING_PREFS[lkey].numstacks, AUCTIONATOR_STACKING_PREFS[lkey].stacksize;
+		return AUCTIONATOR_STACKING_PREFS[lkey].numstacks, AUCTIONATOR_STACKING_PREFS[lkey].stacksize;            
 	end
 
 	return nil, nil;
@@ -4140,7 +5618,7 @@ function Atr_Set_StackingPrefs_numstacks (key, numstacks)
 		AUCTIONATOR_STACKING_PREFS[lkey] = { stacksize = 0 };
 	end
 
-	AUCTIONATOR_STACKING_PREFS[lkey].numstacks = zc.Val (numstacks, 1);
+	AUCTIONATOR_STACKING_PREFS[lkey].numstacks = zc.Val (numstacks, 1);            
 end
 
 -----------------------------------------
@@ -4153,7 +5631,7 @@ function Atr_Set_StackingPrefs_stacksize (key, stacksize)
 		AUCTIONATOR_STACKING_PREFS[lkey] = { numstacks = 0};
 	end
 
-	AUCTIONATOR_STACKING_PREFS[lkey].stacksize = zc.Val (stacksize, 1);
+	AUCTIONATOR_STACKING_PREFS[lkey].stacksize = zc.Val (stacksize, 1);            
 end
 
 -----------------------------------------
@@ -4161,16 +5639,17 @@ end
 function Atr_GetStackingPrefs_ByItem (itemLink)
 
 	if (itemLink) then
-
+	
 		local itemName = GetItemInfo (itemLink);
-
+		local text, spinfo;
+		
 		for text, spinfo in pairs (AUCTIONATOR_STACKING_PREFS) do
 
 			if (zc.StringContains (itemName, text)) then
 				return spinfo.numstacks, spinfo.stacksize;
 			end
 		end
-
+		
 		if		(Atr_IsGlyph (itemLink))								then		return Atr_Special_SP (ATR_SK_GLYPHS, 0, 1);
 		elseif	(Atr_IsCutGem (itemLink))								then		return Atr_Special_SP (ATR_SK_GEMS_CUT, 0, 1);
 		elseif	(Atr_IsGem (itemLink))									then		return Atr_Special_SP (ATR_SK_GEMS_UNCUT, 1, 0);
@@ -4180,7 +5659,7 @@ function Atr_GetStackingPrefs_ByItem (itemLink)
 		elseif	(Atr_IsHerb (itemLink))									then		return Atr_Special_SP (ATR_SK_HERBS, 1, 0);
 		end
 	end
-
+	
 	return nil, nil;
 end
 
@@ -4191,7 +5670,7 @@ function Atr_Special_SP (key, numstack, stacksize)
 	if (Atr_Has_StackingPrefs (key)) then
 		return Atr_Get_StackingPrefs(key);
 	end
-
+	
 	return numstack, stacksize;
 end
 
@@ -4200,11 +5679,11 @@ end
 function Atr_GetSellStacking (itemLink, numDragged, numTotal)
 
 	local prefNumStacks, prefStackSize = Atr_GetStackingPrefs_ByItem (itemLink);
-
+	
 	if (prefNumStacks == nil) then
 		return 1, numDragged;
 	end
-
+	
 	if (prefNumStacks <= 0 and prefStackSize <= 0) then		-- shouldn't happen but just in case
 		prefStackSize = 1;
 	end
@@ -4214,13 +5693,13 @@ function Atr_GetSellStacking (itemLink, numDragged, numTotal)
 	local numStacks = prefNumStacks;
 	local stackSize = prefStackSize;
 	local numToSell = numDragged;
-
+	
 	if (numStacks == -1) then		-- max number of stacks
 		numToSell = numTotal;
 
 	elseif (stackSize == 0) then		-- auto stacksize
 		stackSize = math.floor (numDragged / numStacks);
-
+	
 	elseif (numStacks > 0) then
 		numToSell = math.min (numStacks * stackSize, numTotal);
 	end
@@ -4228,13 +5707,13 @@ function Atr_GetSellStacking (itemLink, numDragged, numTotal)
 	numStacks = math.floor (numToSell / stackSize);
 
 --zc.msg_pink (numStacks, stackSize);
-
+	
 	if (numStacks == 0) then
 		numStacks = 1;
 		stackSize = numToSell;
 --zc.msg_red (numStacks, stackSize);
 	end
-
+	
 	return numStacks, stackSize;
 
 end
@@ -4243,12 +5722,14 @@ end
 
 -----------------------------------------
 
+local gInitial_NumStacks;
 local gInitial_StackSize;
 
 -----------------------------------------
 
 function Atr_SetInitialStacking (numStacks, stackSize)
 
+	gInitial_NumStacks = numStacks;
 	gInitial_StackSize = stackSize;
 
 	Atr_Batch_NumAuctions:SetText (numStacks);
@@ -4261,17 +5742,18 @@ function Atr_Memorize_Stacking_If ()
 
 	local newNumStacks = Atr_Batch_NumAuctions:GetNumber();
 	local newStackSize = Atr_StackSize();
-
+	
+	local numStacksChanged = (tonumber (gInitial_NumStacks) ~= newNumStacks);
 	local stackSizeChanged = (tonumber (gInitial_StackSize) ~= newStackSize);
 
 	if (stackSizeChanged) then
-
+	
 		local itemName = string.lower(gCurrentPane.activeScan.itemName);
 
 		if (itemName) then
 
 			-- see if user is trying to set it back to default
-
+			
 			if (newNumStacks == 1) then
 				local _, _, auctionCount = GetAuctionSellItemInfo();
 				if (auctionCount == newStackSize) then
@@ -4279,9 +5761,9 @@ function Atr_Memorize_Stacking_If ()
 					return;
 				end
 			end
-
+			
 			-- else remember the new stack size
-
+			
 			Atr_Set_StackingPrefs_stacksize (itemName, Atr_StackSize());
 		end
 	end
@@ -4349,7 +5831,7 @@ end
 
 function Atr_DropDown1_Initialize(self)
 	local info = UIDropDownMenu_CreateInfo();
-
+	
 	info.text = ZT("Active Items");
 	info.value = MODE_LIST_ACTIVE;
 	info.func = Atr_DropDown1_OnClick;
@@ -4369,19 +5851,19 @@ end
 -----------------------------------------
 
 function Atr_DropDown1_OnClick(self)
-
+	
 	UIDropDownMenu_SetSelectedValue(self.owner, self.value);
-
+	
 	local mode = self.value;
-
+	
 	if (mode == MODE_LIST_ALL) then
 		Atr_DisplayHlist();
 	end
-
+	
 	if (mode == MODE_LIST_ACTIVE) then
 		Atr_DisplayHlist();
 	end
-
+	
 end
 
 
@@ -4395,7 +5877,7 @@ function Atr_AddMenuPick (self, info, text, value, func)
 	info.func			= func;
 	info.checked		= nil;
 	info.owner			= self;
-
+	
 	UIDropDownMenu_AddButton(info);
 
 end
@@ -4416,7 +5898,7 @@ function Atr_Dropdown_AddPick (frame, text, value, func)
 	else
 		info.func = Atr_Dropdown_OnClick;
 	end
-
+	
 	UIDropDownMenu_AddButton(info);
 end
 
@@ -4483,6 +5965,10 @@ end
 
 function Atr_AddHistoricalPrice (itemName, price, stacksize, itemLink, testwhen)
 
+	if (not itemName or itemName == "" or itemName == "nil") then
+		return;
+	end
+
 	if (not AUCTIONATOR_PRICING_HISTORY[itemName] ) then
 		AUCTIONATOR_PRICING_HISTORY[itemName] = {};
 	end
@@ -4533,11 +6019,11 @@ end
 function Atr_BuildGlobalHistoryList(full)
 
 	gHistoryItemList	= {};
-
+	
 	local n = 1;
 
 	if (full) then
-		for name,_ in pairs (AUCTIONATOR_PRICING_HISTORY) do
+		for name,hist in pairs (AUCTIONATOR_PRICING_HISTORY) do
 			gHistoryItemList[n] = name;
 			n = n + 1;
 		end
@@ -4546,6 +6032,7 @@ function Atr_BuildGlobalHistoryList(full)
 			Atr_BuildActiveAuctions();
 		end
 
+		local name;
 		for name, count in pairs (gActiveAuctions) do
 			if (name and count ~= 0) then
 				gHistoryItemList[n] = name;
@@ -4553,7 +6040,7 @@ function Atr_BuildGlobalHistoryList(full)
 			end
 		end
 	end
-
+	
 	table.sort (gHistoryItemList);
 end
 
@@ -4563,6 +6050,8 @@ end
 
 function Atr_FindHListIndexByName (itemName)
 
+	local x;
+	
 	for x = 1, #gHistoryItemList do
 		if (itemName == gHistoryItemList[x]) then
 			return x;
@@ -4570,12 +6059,13 @@ function Atr_FindHListIndexByName (itemName)
 	end
 
 	return 0;
-
+	
 end
 
 -----------------------------------------
 
 local gAtr_CheckingActive_State			= ATR_CACT_NULL;
+local gAtr_CheckingActive_Index;
 local gAtr_CheckingActive_NextItemName;
 local gAtr_CheckingActive_AndCancel		= false;
 
@@ -4587,7 +6077,7 @@ gAtr_CheckingActive_NumUndercuts	= 0;
 function Atr_CheckActive_OnClick (andCancel)
 
 	if (gAtr_CheckingActive_State == ATR_CACT_NULL) then
-
+	
 		Atr_CheckActiveList (andCancel);
 
 	else		-- stop checking
@@ -4596,7 +6086,7 @@ function Atr_CheckActive_OnClick (andCancel)
 		gCurrentPane:ClearSearch();
 		Atr_SetMessage(ZT("Checking stopped"));
 	end
-
+	
 end
 
 
@@ -4608,11 +6098,11 @@ function Atr_CheckActiveList (andCancel)
 	gAtr_CheckingActive_NextItemName	= gHistoryItemList[1];
 	gAtr_CheckingActive_AndCancel		= andCancel;
 	gAtr_CheckingActive_NumUndercuts	= 0;
-
+	
 	gCurrentPane:SetToShowCurrent();
 
 	Atr_CheckingActiveIdle ();
-
+	
 end
 
 -----------------------------------------
@@ -4620,7 +6110,7 @@ end
 function Atr_CheckingActive_Finish()
 
 	gAtr_CheckingActive_State = ATR_CACT_NULL;		-- done
-
+	
 	Atr_CheckActiveButton:SetText(ZT("Check for Undercuts"));
 
 end
@@ -4632,16 +6122,16 @@ end
 function Atr_CheckingActiveIdle()
 
 	if (gAtr_CheckingActive_State == ATR_CACT_READY) then
-
+	
 		if (gAtr_CheckingActive_NextItemName == nil) then
-
+		
 			Atr_CheckingActive_Finish ();
 
 			if (gAtr_CheckingActive_NumUndercuts > 0) then
 				Atr_ResetMassCancel();
 				Atr_CheckActives_Frame:Show();
 			end
-
+			
 		else
 			gAtr_CheckingActive_State = ATR_CACT_PROCESSING;
 
@@ -4654,9 +6144,9 @@ function Atr_CheckingActiveIdle()
 
 --			local cacheHit = gCurrentPane:DoSearch (itemName, true, 15);
 			gCurrentPane:DoSearch (itemName, true);
-
+			
 			Atr_Hilight_Hentry (itemName);
-
+			
 --			if (cacheHit) then
 --				Atr_CheckingActive_OnSearchComplete();
 --			end
@@ -4670,7 +6160,7 @@ end
 function Atr_CheckActive_IsBusy()
 
 	return (gAtr_CheckingActive_State ~= ATR_CACT_NULL);
-
+	
 end
 
 -----------------------------------------
@@ -4678,7 +6168,7 @@ end
 function Atr_CheckingActive_OnSearchComplete()
 
 	if (gAtr_CheckingActive_State == ATR_CACT_PROCESSING) then
-
+		
 		if (gAtr_CheckingActive_AndCancel) then
 			zc.AddDeferredCall (0.1, "Atr_CheckingActive_CheckCancel");		-- need to defer so UI can update and show auctions about to be canceled
 		else
@@ -4699,7 +6189,7 @@ function Atr_CheckingActive_CheckCancel()
 			zc.AddDeferredCall (0.1, "Atr_CheckingActive_Next");		-- need to defer so UI can update
 		end
 	end
-
+	
 end
 
 -----------------------------------------
@@ -4730,18 +6220,18 @@ function Atr_CancelUndercuts_CurrentScan(confirmed)
 	local scan = gCurrentPane.activeScan;
 
 	for x = #scan.sortedData,1,-1 do
-
+	
 		local data = scan.sortedData[x];
-
+		
 		if (data.yours and data.itemPrice > scan.absoluteBest.itemPrice) then
-
+			
 			if (not confirmed) then
 				gAtr_CheckingActive_State = ATR_CACT_WAITING_ON_CANCEL_CONFIRM;
 				Atr_CancelAuction_Confirm_Frame_text:SetText (string.format (ZT("Your auction has been undercut:\n%s%s"), "|cffffffff", scan.itemName));
 				Atr_CancelAuction_Confirm_Frame:Show ();
 				return;
 			end
-
+			
 			Atr_CancelAuction_ByIndex (x);
 		end
 	end
@@ -4757,24 +6247,25 @@ local gAtr_MassCancelList = {};
 function Atr_ResetMassCancel ()
 
 	gAtr_MassCancelList = {};
-
+	
+	local i;
 	local num = GetNumAuctionItems ("owner");
 	local x = 1;
-
+	
 	-- build the list of items to cancel
-
+	
 	for i = 1, num do
 		local name, _, stackSize, _, _, _, _, _, buyoutPrice = GetAuctionItemInfo ("owner", i);
 
 		if (name) then
 			local scan = Atr_FindScan (name);
 			if (scan and scan.absoluteBest and scan.whenScanned ~= 0 and scan.yourBestPrice and scan.yourWorstPrice) then
-
+				
 				local absBestPrice = scan.absoluteBest.itemPrice;
-
+				
 				if (stackSize > 0) then
 					local itemPrice = math.floor (buyoutPrice / stackSize);
-
+		
 					zc.md (i, name, "itemPrice: ", itemPrice, "absBestPrice: ", absBestPrice);
 
 					if (itemPrice > absBestPrice) then
@@ -4787,7 +6278,7 @@ function Atr_ResetMassCancel ()
 						gAtr_MassCancelList[x].itemPrice	= itemPrice;
 						gAtr_MassCancelList[x].absBestPrice	= absBestPrice;
 						x = x + 1;
-
+						
 					end
 				end
 			end
@@ -4808,7 +6299,7 @@ function Atr_Cancel_Undercuts_OnClick ()
 	if (#gAtr_MassCancelList == 0) then
 		return;
 	end
-
+	
 	Atr_Cancel_One_Undercuts_OnClick ()
 
 	Atr_CheckActives_Text:SetText (string.format (ZT("%d of your auctions are not the lowest priced.\n\nWould you like to cancel them?"), #gAtr_MassCancelList));
@@ -4819,29 +6310,29 @@ function Atr_Cancel_Undercuts_OnClick ()
 	else
 		Atr_CheckActives_Yes_Button:Enable();
 	end
-
+	
 	Atr_CheckActives_Yes_Button:SetText (ZT("Keep going"));
 	Atr_CheckActives_No_Button:SetText (ZT("Done"));
-
+	
 end
-
+	
 -----------------------------------------
 
 function Atr_Cancel_One_Undercuts_OnClick ()
 
 	local x = #gAtr_MassCancelList;
-
+	
 	local i				= gAtr_MassCancelList[x].index;
 	local name			= gAtr_MassCancelList[x].name;
 	local buyout		= gAtr_MassCancelList[x].buyout;
 	local stackSize		= gAtr_MassCancelList[x].stackSize;
 	local itemPrice		= gAtr_MassCancelList[x].itemPrice;
 	local absBestPrice	= gAtr_MassCancelList[x].absBestPrice;
-
+	
 	table.remove ( gAtr_MassCancelList);
-
+	
 	Atr_CancelAuction (i);
-
+				
 --	if (scan.yourBestPrice > absBestPrice) then
 --		gActiveAuctions[name] = nil;
 --	end
@@ -4888,7 +6379,8 @@ function Atr_Item_Autocomplete(self)
 	-- first search shopping lists
 
 	local numLists = #AUCTIONATOR_SHOPPING_LISTS;
-
+	local n;
+	
 	for n = 1,numLists do
 		local slist = AUCTIONATOR_SHOPPING_LISTS[n];
 
@@ -4909,7 +6401,7 @@ function Atr_Item_Autocomplete(self)
 			end
 		end
 	end
-
+	
 
 	-- next search history list
 
@@ -4967,11 +6459,11 @@ function Atr_CalcStartPrice (buyoutPrice)
 	local discount = 1.00 - (AUCTIONATOR_SAVEDVARS.STARTING_DISCOUNT / 100);
 
 	local newStartPrice = Atr_CalcUndercutPrice(math.floor(buyoutPrice * discount));
-
+	
 	if (AUCTIONATOR_SAVEDVARS.STARTING_DISCOUNT == 0) then		-- zero means zero
 		newStartPrice = buyoutPrice;
 	end
-
+	
 	return newStartPrice;
 
 end
@@ -4991,7 +6483,7 @@ function Atr_IsMyToon (name)
 	if (name and (AUCTIONATOR_TOONS[name] or AUCTIONATOR_TOONS[string.lower(name)])) then
 		return true;
 	end
-
+	
 	return false;
 end
 
@@ -5013,9 +6505,9 @@ function Atr_PollWho(s)
 	gQuietWho = time();
 
 	SetWhoToUI(1);
-
+	
 	zc.md (s);
-
+	
 	SendWho (s);
 end
 
@@ -5030,9 +6522,9 @@ function Atr_FriendsFrame_OnEvent(self, event, ...)
 	if (gQuietWho > 0) then
 		SetWhoToUI(0);
 	end
-
+	
 	gQuietWho = 0;
-
+	
 	return auctionator_orig_FriendsFrame_OnEvent (self, event, ...);
 
 end
@@ -5115,449 +6607,3 @@ end
 
 
 
-
-----------------------------------------------------------------------
--- LibElvBridge integration (dual-behavior skinning for ElvUI / Vanilla)
-----------------------------------------------------------------------
-local LibElvBridge = _G.LibElvBridge
-		or (addonTable and addonTable.LibElvBridge)
-		or (LibStub and LibStub:GetLibrary('LibElvBridge-1.0', true))
-		or {}
-local LEB = LibStub and LibStub("LibElvBridge-1.0", true) or _G.LibElvBridge
-
-----------------------------------------------------------------------
--- Atr_Mask: dynamically anchored to AuctionFrame (no hardcoded screen offsets)
-----------------------------------------------------------------------
-local Atr_Mask_Reanchor = function(mask)
-	if not mask then
-		mask = Atr_Mask
-		end
-	if not mask or not AuctionFrame or not AuctionFrame:IsShown() then
-		return
-		end
-	mask:ClearAllPoints()
-	mask:SetParent(AuctionFrame)
-	mask:SetPoint('TOPLEFT', AuctionFrame, 'TOPLEFT', 4, -4)
-	mask:SetPoint('BOTTOMRIGHT', AuctionFrame, 'BOTTOMRIGHT', -4, 4)
-end
-
-local Atr_Mask_InstallScripts = function()
-	if not Atr_Mask then
-		return
-		end
-	if not Atr_Mask:GetScript('OnLoad') or Atr_Mask:GetScript('OnLoad') ~= Atr_Mask_OnLoad then
-		Atr_Mask:SetScript('OnLoad', Atr_Mask_OnLoad)
-		end
-	if not Atr_Mask:GetScript('OnShow') or Atr_Mask:GetScript('OnShow') ~= Atr_Mask_OnShow then
-		Atr_Mask:SetScript('OnShow', Atr_Mask_OnShow)
-		end
-	if not Atr_Mask:GetScript('OnHide') or Atr_Mask:GetScript('OnHide') ~= Atr_Mask_OnHide then
-		Atr_Mask:SetScript('OnHide', Atr_Mask_OnHide)
-		end
-end
-
-function Atr_Mask_OnLoad(self)
-	self:SetBackdropColor(0.2, 0.2, 0.2)
-	Atr_Mask_InstallScripts()
-	if AuctionFrame and AuctionFrame:IsShown() then
-		Atr_Mask_Reanchor(self)
-		end
-end
-
-function Atr_Mask_OnShow(self)
-	if AuctionFrame and AuctionFrame:IsShown() then
-		Atr_Mask_Reanchor(self)
-		end
-end
-
-function Atr_Mask_OnHide(self)
-	if AuctionFrame and not AuctionFrame:IsShown() then
-		self:Hide()
-		end
-end
-
--- forward declaration
-function Atr_ApplyLibElvBridgeSkins() end
-
-local Atr_OnAuctionFrameShown = function()
-	Atr_Mask_Reanchor()
-	if Atr_ApplyLibElvBridgeSkins then
-		Atr_ApplyLibElvBridgeSkins()
-	end
-end
-
-----------------------------------------------------------------------
--- Pricing history: 48-hour auto-pruning
-----------------------------------------------------------------------
-local PRUNE_HISTORY_AGE_SECONDS = 48 * 60 * 60
-
-local Atr_HistoryTagToTime = function(tag)
-	if type(tag) ~= 'string' then
-		return nil
-		end
-	if tag == 'is' then
-		return nil
-		end
-	if tag:match('^hy') or tag:match('^hm') or tag:match('^hd') then
-		local t = tonumber(tag)
-		if t then
-			return t
-			end
-		end
-	if tag:match('^l') then
-		local t = tonumber(tag)
-		if t then
-			return t
-			end
-		end
-	return nil
-end
-
-local Atr_PrunePricingHistory = function()
-	if type(AUCTIONATOR_PRICING_HISTORY) ~= 'table' then
-		return
-		end
-	local now = time()
-	for itemName, hist in pairs(AUCTIONATOR_PRICING_HISTORY) do
-		if type(hist) == 'table' then
-			for tag, value in pairs(hist) do
-				if tag ~= 'is' and type(value) == 'string' then
-					local when = Atr_HistoryTagToTime(tag)
-					if when and (now - when) > PRUNE_HISTORY_AGE_SECONDS then
-						hist[tag] = nil
-						end
-					end
-				end
-				local count = 0
-				for _ in pairs(hist) do
-					count = count + 1
-					end
-				if count == 0 then
-					AUCTIONATOR_PRICING_HISTORY[itemName] = nil
-					end
-				end
-			end
-end
-
-local Atr_RegisterHistoryEvents = function()
-	if type(AUCTIONATOR_PRICING_HISTORY) ~= 'table' then
-		AUCTIONATOR_PRICING_HISTORY = {}
-		end
-	if Atr_OnEvent then
-		local base = Atr_OnEvent
-		Atr_OnEvent = function(self, event, ...)
-			if event == 'AUCTION_HOUSE_CLOSED' or event == 'PLAYER_LOGOUT' then
-				Atr_PrunePricingHistory()
-				end
-			return base(self, event, ...)
-			end
-		-- wrap complete
-	else
-		local f = _G['Auctionator'] or _G['Atr_HistoryPruneFrame'] or CreateFrame('Frame', 'Atr_HistoryPruneFrame')
-		f:RegisterEvent('AUCTION_HOUSE_CLOSED')
-		f:RegisterEvent('PLAYER_LOGOUT')
-		f:SetScript('OnEvent', function(self, event)
-			if event == 'AUCTION_HOUSE_CLOSED' or event == 'PLAYER_LOGOUT' then
-				Atr_PrunePricingHistory()
-				end
-			end)
-		end
-	end
-
-----------------------------------------------------------------------
--- Auto-retain stack in Sell Tab after successful auction post
-----------------------------------------------------------------------
-local Atr_FindNextBagStackForItem = function(itemId, preferredStackSize)
-	for bag = 0, NUM_BAG_SLOTS do
-		local numSlots = GetContainerNumSlots(bag) or 0
-		for slot = 1, numSlots do
-			local link = GetContainerItemLink(bag, slot)
-			if link then
-				local id = nil
-				if type(link) == 'string' then
-					local ok, a, b, c = pcall(zc.ItemIDfromLink, link)
-					if ok then
-						id = a
-						end
-					end
-					if id == itemId then
-						local _, itemCount = GetContainerItemInfo(bag, slot)
-						if itemCount and itemCount > 0 then
-							return bag, slot, itemCount, link
-							end
-						end
-					end
-				end
-			end
-	return nil
-end
-
-local Atr_ClearSellSlot = function()
-	if Atr_ClearAll then
-		Atr_ClearAll()
-		end
-	if gSellPane then
-		gSellPane.UINeedsUpdate = true
-		end
-	if Atr_UpdateUI then
-		Atr_UpdateUI()
-		end
-end
-
-local Atr_AutoRetainNextStack = function()
-	if not (gCurrentPane and gCurrentPane == gSellPane) then
-		return
-		end
-	if not gJustPosted_ItemLink or not gJustPosted_ItemName then
-		return
-		end
-	local postedItemId = nil
-	if type(gJustPosted_ItemLink) == 'string' then
-			local ok, a, b, c = pcall(zc.ItemIDfromLink, gJustPosted_ItemLink)
-			if ok then
-				postedItemId = a
-				end
-			end
-	if not postedItemId then
-		return
-		end
-	local bagID, slotID, itemCount, link = Atr_FindNextBagStackForItem(postedItemId, gJustPosted_StackSize)
-	if bagID and slotID and itemCount and itemCount > 0 and link then
-		local bagFrame = _G["ContainerFrame" .. bagID]
-		if bagFrame then
-			local sbFunc = bagFrame.GetSlotContainerFrame
-			if sbFunc then
-				local slotFrame = sbFunc(slotID)
-				if slotFrame then
-					Atr_LoadContainerItemToSellPane(slotFrame)
-				end
-			end
-		end
-	else
-		Atr_ClearSellSlot()
-	end
-	end
-
-local Atr_OnAuctionMultiSellUpdate_orig = Atr_OnAuctionMultiSellUpdate
-Atr_OnAuctionMultiSellUpdate = function(...)
-	local stacksSoFar, stacksTotal = ...
-	local result = Atr_OnAuctionMultiSellUpdate_orig and Atr_OnAuctionMultiSellUpdate_orig(...)
-	if stacksSoFar and stacksTotal and stacksSoFar == stacksTotal then
-		Atr_AutoRetainNextStack()
-		end
-	return result
-end
-
-local Atr_NAU_Hook_Frame = CreateFrame('Frame', 'Atr_NAU_Hook')
-Atr_NAU_Hook_Frame:RegisterEvent('NEW_AUCTION_UPDATE')
-Atr_NAU_Hook_Frame:SetScript('OnEvent', function()
-		Atr_AutoRetainNextStack()
-end)
-
-----------------------------------------------------------------------
--- Right-click bag quick-sell (post-hook on ContainerFrameItemButton_OnClick)
-----------------------------------------------------------------------
-local Atr_QuickSellFromBag = function(self, button)
-	if not AuctionFrame or not AuctionFrame:IsShown() then
-		return false
-		end
-	if not zc.StringSame(button, 'RightButton') then
-		return false
-		end
-	if not Atr_IsTabSelected(SELL_TAB) then
-		Atr_SelectPane(SELL_TAB)
-		end
-	local bagFrame = self:GetParent()
-	local bagID = bagFrame and bagFrame.GetID and bagFrame:GetID() or nil
-	local slotID = self.GetID and self:GetID() or nil
-	if bagID == nil or slotID == nil then
-		return false
-		end
-	Atr_LoadContainerItemToSellPane(self)
-	return true
-end
-
-local Atr_ContainerFrameItemButton_OnClick_quicksell = function(self, button, ...)
-	if Atr_QuickSellFromBag(self, button) then
-		return
-		end
-	if gOrig_ContainerFrameItemButton_OnClick then
-		gOrig_ContainerFrameItemButton_OnClick(self, button, ...)
-		end
-end
-
-----------------------------------------------------------------------
--- LibElvBridge skin application on Auctionator frames (Phase 2)
-----------------------------------------------------------------------
-Atr_ApplyLibElvBridgeSkins = function()
-	local leb = LibStub and LibStub("LibElvBridge-1.0", true) or _G.LibElvBridge
-	if not leb or type(leb.SkinFrame) ~= "function" then return end
-	local LEB = leb
-
-	-- Main Auctionator base and mask
-	if Auctionator and Auctionator.SetParent then
-		LEB:SkinFrame(Auctionator)
-	end
-	if Atr_Mask then
-		LEB:SkinFrame(Atr_Mask)
-	end
-
-	-- AuctionFrame tabs (including Auctionator tabs 4, 5, 6...)
-	if AuctionFrame and AuctionFrame.numTabs then
-		for i = 1, AuctionFrame.numTabs do
-			local tab = _G["AuctionFrameTab" .. i]
-			if tab then
-				LEB:SkinTab(tab)
-			end
-		end
-	end
-
-	-- History list tabs (Current / Past / Other)
-	if Atr_ListTabs then
-		LEB:SkinTab(Atr_ListTabsTab1)
-		LEB:SkinTab(Atr_ListTabsTab2)
-		LEB:SkinTab(Atr_ListTabsTab3)
-	end
-
-	-- Dialogs & Popups
-	if Atr_Confirm_Frame then LEB:SkinFrame(Atr_Confirm_Frame) end
-	if Atr_Error_Frame then LEB:SkinFrame(Atr_Error_Frame) end
-	if Atr_Buy_Confirm_Frame then LEB:SkinFrame(Atr_Buy_Confirm_Frame) end
-	if Atr_CheckActives_Frame then LEB:SkinFrame(Atr_CheckActives_Frame) end
-	if Atr_CancelAuction_Confirm_Frame then LEB:SkinFrame(Atr_CancelAuction_Confirm_Frame) end
-	if Atr_FullScanFrame then LEB:SkinFrame(Atr_FullScanFrame) end
-	if Atr_Adv_Search_Dialog then LEB:SkinFrame(Atr_Adv_Search_Dialog) end
-
-	-- EditBoxes
-	if Atr_Search_Box then LEB:SkinEditBox(Atr_Search_Box) end
-	if Atr_Batch_NumAuctions then LEB:SkinEditBox(Atr_Batch_NumAuctions) end
-	if Atr_Batch_Stacksize then LEB:SkinEditBox(Atr_Batch_Stacksize) end
-	if Atr_Buy_Confirm_Numstacks then LEB:SkinEditBox(Atr_Buy_Confirm_Numstacks) end
-	if Atr_AS_Searchtext then LEB:SkinEditBox(Atr_AS_Searchtext) end
-	if Atr_AS_Minlevel then LEB:SkinEditBox(Atr_AS_Minlevel) end
-	if Atr_AS_Maxlevel then LEB:SkinEditBox(Atr_AS_Maxlevel) end
-	if Atr_Starting_Discount then LEB:SkinEditBox(Atr_Starting_Discount) end
-	if Atr_Mem_EB_itemName then LEB:SkinEditBox(Atr_Mem_EB_itemName) end
-	if Atr_Mem_EB_stackSize then LEB:SkinEditBox(Atr_Mem_EB_stackSize) end
-
-	-- Money input editboxes (Gold/Silver/Copper)
-	if Atr_StackPrice then LEB:SkinMoneyFrame(Atr_StackPrice) end
-	if Atr_ItemPrice then LEB:SkinMoneyFrame(Atr_ItemPrice) end
-	if Atr_StartingPrice then LEB:SkinMoneyFrame(Atr_StartingPrice) end
-
-	-- Buttons
-	local buttonsToSkin = {
-		Atr_Search_Button,
-		Atr_Adv_Search_Button,
-		Atr_CheckActiveButton,
-		Atr_CancelAllUndercutsButton,
-		Atr_FullScanButton,
-		Auctionator1Button,
-		Atr_SellBrowser_Toggle,
-		Atr_CreateAuctionButton,
-		Atr_AddToSListButton,
-		Atr_RemFromSListButton,
-		Atr_DelSListButton,
-		Atr_NewSListButton,
-		AuctionatorCloseButton,
-		Atr_CancelSelectionButton,
-		Atr_Buy1_Button,
-		Atr_Back_Button,
-		Atr_Confirm_Cancel,
-		Atr_Buy_Confirm_CancelBut,
-		Atr_Buy_Confirm_OKBut,
-		Atr_CheckActives_Yes_Button,
-		Atr_CheckActives_No_Button,
-		Atr_FullScanDone,
-		Atr_FullScanStartButton,
-		Atr_Adv_Search_ResetBut,
-		Atr_Adv_Search_CancelBut,
-		Atr_Adv_Search_OKBut,
-	}
-	for _, btn in ipairs(buttonsToSkin) do
-		if btn then
-			LEB:SkinButton(btn)
-		end
-	end
-
-	-- CheckButtons
-	if Atr_FullScan_Slow then LEB:SkinCheckBox(Atr_FullScan_Slow) end
-	if Atr_RB_S then LEB:SkinCheckBox(Atr_RB_S) end
-	if Atr_RB_M then LEB:SkinCheckBox(Atr_RB_M) end
-	if Atr_RB_L then LEB:SkinCheckBox(Atr_RB_L) end
-
-	-- Item icon slots
-	if Atr_SellControls_Tex then LEB:SkinItemButton(Atr_SellControls_Tex) end
-	if Atr_RecommendItem_Tex then LEB:SkinItemButton(Atr_RecommendItem_Tex) end
-
-	-- ScrollBars
-	if AuctionatorScrollFrame and AuctionatorScrollFrame.ScrollBar then
-		LEB:SkinScrollBar(AuctionatorScrollFrame.ScrollBar)
-	end
-	if Atr_Hlist_ScrollFrame and Atr_Hlist_ScrollFrame.ScrollBar then
-		LEB:SkinScrollBar(Atr_Hlist_ScrollFrame.ScrollBar)
-	end
-	if Atr_SellBrowser and Atr_SellBrowser.ScrollBar then
-		LEB:SkinScrollBar(Atr_SellBrowser.ScrollBar)
-	end
-
-	-- DropDowns
-	if Atr_DropDown1 then LEB:SkinDropDown(Atr_DropDown1, 155) end
-	if Atr_DropDownSL then LEB:SkinDropDown(Atr_DropDownSL, 155) end
-	if Atr_Duration then LEB:SkinDropDown(Atr_Duration, 110) end
-	if Atr_ASDD_Class then LEB:SkinDropDown(Atr_ASDD_Class, 160) end
-	if Atr_ASDD_Subclass then LEB:SkinDropDown(Atr_ASDD_Subclass, 160) end
-end
-
-----------------------------------------------------------------------
--- Wire into Atr_OnLoad (wrap the original so startup behavior is preserved)
-----------------------------------------------------------------------
-local Atr_OnLoad_post = Atr_OnLoad
-Atr_OnLoad = function(...)
-	if Atr_OnLoad_post then
-		Atr_OnLoad_post(...)
-		end
-	Atr_Mask_InstallScripts()
-	if Atr_Mask and AuctionFrame and AuctionFrame:IsShown() then
-		Atr_Mask_OnLoad(Atr_Mask)
-		end
-	Atr_RegisterHistoryEvents()
-	Atr_ApplyLibElvBridgeSkins()
-end
-
-----------------------------------------------------------------------
--- Late install (after XML frame creation)
-----------------------------------------------------------------------
-local Atr_LateInstall = function()
-	Atr_Mask_InstallScripts()
-	if Atr_Mask then
-		Atr_Mask_Reanchor(Atr_Mask)
-		end
-	if AuctionFrame then
-		local origShow = AuctionFrame:GetScript('OnShow')
-		if origShow ~= Atr_OnAuctionFrameShown then
-			AuctionFrame:SetScript('OnShow', function(self, ...)
-				if origShow then
-					origShow(self, ...)
-					end
-				Atr_OnAuctionFrameShown()
-				end)
-			end
-		end
-end
-
-if not _G.AUCTIONATOR_LATE_INSTALLED then
-	_G.AUCTIONATOR_LATE_INSTALLED = true
-	local lateFrame = CreateFrame('Frame', 'Atr_LateInstall_Frame')
-	lateFrame:SetScript('OnLoad', Atr_LateInstall)
-end
-
-----------------------------------------------------------------------
--- Wire right-click quick-sell into the container click path (global hook)
-----------------------------------------------------------------------
-ContainerFrameItemButton_OnClick = function(self, button, ...)
-	Atr_ContainerFrameItemButton_OnClick_quicksell(self, button, ...)
-	if gOrig_ContainerFrameItemButton_OnClick then
-		gOrig_ContainerFrameItemButton_OnClick(self, button, ...)
-		end
-end

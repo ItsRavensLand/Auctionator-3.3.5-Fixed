@@ -184,6 +184,13 @@
 			<OnLoad>
 				self:SetBackdropColor(0.2, 0.2, 0.2);
 			</OnLoad>
+			<OnShow>
+				if (AuctionFrame) then
+					self:SetParent(AuctionFrame);
+					self:ClearAllPoints();
+					self:SetAllPoints(AuctionFrame);
+				end
+			</OnShow>
 		</Scripts>
 	</Frame>
 
@@ -277,6 +284,10 @@
 			<TexCoords left="0.05" right="0.07" top="0.1" bottom="0.5"/>
 		</HighlightTexture>
 		<Scripts>
+			<OnLoad>self:EnableMouseWheel(true);</OnLoad>
+			<OnMouseWheel>
+				FauxScrollFrame_OnMouseWheel(Atr_Hlist_ScrollFrame, delta, 16, Atr_DisplayHlist);
+			</OnMouseWheel>
 			<OnClick>
 				Atr_HEntryOnClick(self);
 			</OnClick>
@@ -442,8 +453,8 @@
 			</Button>
 
 			<Button name="Auctionator1Button" inherits="UIPanelButtonTemplate" text="Options">
-				<Size><AbsDimension x="70" y="18"/>	</Size>
-				<Anchors><Anchor point="LEFT" relativeTo="Atr_Search_Button" relativePoint="RIGHT"><Offset><AbsDimension x="165" y="0"/></Offset></Anchor></Anchors>
+				<Size><AbsDimension x="70" y="22"/>	</Size>
+				<Anchors><Anchor point="TOPRIGHT"><Offset><AbsDimension x="62" y="-40"/></Offset></Anchor></Anchors>
 				<Scripts>
 					<OnClick>
 						InterfaceOptionsFrame_OpenToCategory ("Auctionator");
@@ -453,10 +464,10 @@
 				<HighlightFont style="GameFontHighlightSmall"/>
 				<DisabledFont style="GameFontDisableSmall"/>
 			</Button>
-			
-			<Button name="Atr_FullScanButton" inherits="UIPanelButtonTemplate" text="Full Scan...">
-				<Size><AbsDimension x="74" y="18"/>	</Size>
-				<Anchors><Anchor point="RIGHT" relativeTo="Auctionator1Button" relativePoint="LEFT"><Offset><AbsDimension x="-2" y="0"/></Offset></Anchor></Anchors>
+
+			<Button name="Atr_FullScanButton" inherits="UIPanelButtonTemplate" text="Scan...">
+				<Size><AbsDimension x="74" y="22"/>	</Size>
+				<Anchors><Anchor point="RIGHT" relativeTo="Auctionator1Button" relativePoint="LEFT"><Offset><AbsDimension x="-5" y="0"/></Offset></Anchor></Anchors>
 				<Scripts>
 					<OnClick>Atr_ShowFullScanFrame();</OnClick>
 				</Scripts>
@@ -470,8 +481,12 @@
 				<Size><AbsDimension x="170" y="335"/></Size>
 				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="-193" y="-75"/></Offset></Anchor></Anchors>
 				<Scripts>
+					<OnLoad>self:EnableMouseWheel(true);</OnLoad>
+					<OnMouseWheel>
+						FauxScrollFrame_OnMouseWheel(self, delta, 16, Atr_DisplayHlist);
+					</OnMouseWheel>
 					<OnVerticalScroll>
-						FauxScrollFrame_OnVerticalScroll(self, offset, 16, Atr_DisplayHlist); 
+						FauxScrollFrame_OnVerticalScroll(self, offset, 16, Atr_DisplayHlist);
 					</OnVerticalScroll>
 				</Scripts>
 			</ScrollFrame>
@@ -502,7 +517,7 @@
 
 			<Button name="Atr_SellBrowser_Toggle" inherits="UIPanelButtonTemplate" text="Inventory" hidden="true">
 				<Size><AbsDimension x="80" y="18"/></Size>
-				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="-195" y="-49"/></Offset></Anchor></Anchors>
+				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="-195" y="-36"/></Offset></Anchor></Anchors>
 				<Scripts>
 					<OnClick>Atr_SB_Toggle();</OnClick>
 				</Scripts>
@@ -513,7 +528,7 @@
 
 			<ScrollFrame name="Atr_SellBrowser" inherits="UIPanelScrollFrameTemplate" hidden="true">
 				<Size><AbsDimension x="170" y="335"/></Size>
-				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="-193" y="-75"/></Offset></Anchor></Anchors>
+				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="-193" y="-58"/></Offset></Anchor></Anchors>
 				<Backdrop bgFile="Interface\CharacterFrame\UI-Party-Background" tile="true">
 					<BackgroundInsets><AbsInset left="0" right="-24" top="0" bottom="0"/></BackgroundInsets>
 					<TileSize><AbsValue val="256"/></TileSize>
@@ -527,7 +542,7 @@
 
 			<Frame name="Atr_SellControls" hidden="true">
 				<Size><AbsDimension x="170" y="335"/></Size>
-				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="-193" y="-75"/></Offset></Anchor></Anchors>
+				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="-193" y="-58"/></Offset></Anchor></Anchors>
 				<Layers>
 					<Layer level="ARTWORK">
 
@@ -569,7 +584,7 @@
 						</FontString>
 
 						<FontString name="Atr_Deposit_Text" inherits="GameFontHighlightSmall" text="">
-							<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="10" y="-342"/></Offset></Anchor></Anchors>
+							<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="10" y="-326"/></Offset></Anchor></Anchors>
 						</FontString>
 
 					</Layer>
@@ -724,7 +739,7 @@
 -->
 
 
-			<Button name="Atr_RecommendItem_Tex">
+			<Button name="Atr_RecommendItem_Tex" hidden="true">
 				<Size><AbsDimension x="37" y="37"/></Size>
 				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="24" y="-87"/></Offset></Anchor></Anchors>
 				<Layers>
@@ -748,7 +763,7 @@
 
 			<Button name="Atr_AddToSListButton" inherits="UIPanelButtonTemplate"  text="Add Item To List" disabled="true">
 				<Size><AbsDimension x="195" y="20"/>	</Size>
-				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="-195" y="-329"/></Offset></Anchor></Anchors>
+				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="-195" y="-282"/></Offset></Anchor></Anchors>
 				<Scripts>
 					<OnClick>Atr_AddToSListOnClick();</OnClick>
 				</Scripts>
@@ -759,7 +774,7 @@
 
 			<Button name="Atr_RemFromSListButton" inherits="UIPanelButtonTemplate"  text="Remove Item From List" disabled="true">
 				<Size><AbsDimension x="195" y="20"/>	</Size>
-				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="-195" y="-349"/></Offset></Anchor></Anchors>
+				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="-195" y="-304"/></Offset></Anchor></Anchors>
 				<Scripts>
 					<OnClick>Atr_RemFromSListOnClick();</OnClick>
 				</Scripts>
@@ -771,7 +786,7 @@
 
 			<Button name="Atr_DelSListButton" inherits="UIPanelButtonTemplate"  text="Delete Shopping List" disabled="true">
 				<Size><AbsDimension x="195" y="20"/>	</Size>
-				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="-195" y="-369"/></Offset></Anchor></Anchors>
+				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="-195" y="-326"/></Offset></Anchor></Anchors>
 				<Scripts>
 					<OnClick>Atr_DelSList_OnClick();</OnClick>
 				</Scripts>
@@ -783,7 +798,7 @@
 
 			<Button name="Atr_NewSListButton" inherits="UIPanelButtonTemplate"  text="New Shopping List">
 				<Size><AbsDimension x="195" y="20"/>	</Size>
-				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="-195" y="-389"/></Offset></Anchor></Anchors>
+				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="-195" y="-348"/></Offset></Anchor></Anchors>
 				<Scripts>
 					<OnClick>Atr_NewSlist_OnClick();</OnClick>
 				</Scripts>
@@ -859,7 +874,7 @@
 
 
 			<ScrollFrame name="AuctionatorScrollFrame" inherits="FauxScrollFrameTemplate">
-				<Size><AbsDimension x="588" y="64"/></Size>
+				<Size><AbsDimension x="588" y="200"/></Size>
 				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="0" y="-213"/></Offset></Anchor></Anchors>
 
 				<Scripts>
@@ -894,8 +909,8 @@
 			 <Button name="AuctionatorEntry15" inherits="AuctionatorEntryTemplate"><Anchors><Anchor point="TOPLEFT" relativeTo="AuctionatorEntry14" relativePoint="BOTTOMLEFT"/></Anchors></Button>
                                                                                                         
 			<Frame name="Atr_HeadingsBar">
-				<Size><AbsDimension x="605" y="64"/></Size>
-				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="6" y="-163"/></Offset></Anchor></Anchors>
+				<Size><AbsDimension x="605" y="20"/></Size>
+				<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="6" y="-188"/></Offset></Anchor></Anchors>
 				<Layers>
 					<Layer level="ARTWORK">
 
@@ -918,7 +933,7 @@
 						</FontString>
 					</Layer>
 				</Layers>
-				
+
 				<Frames>
 					<Button name="Atr_Back_Button" text="Back" inherits="UIPanelButtonTemplate"  hidden="true">
 						<Size><AbsDimension x="70" y="18"/></Size>
@@ -946,7 +961,7 @@
 
 			<Frame name="Atr_ListTabs" hidden="true">
 				<Size><AbsDimension x="250" y="40"/></Size>
-				<Anchors><Anchor point="BOTTOMRIGHT" relativeTo="Atr_HeadingsBar" relativePoint="TOPRIGHT"><Offset><AbsDimension x="0" y="-22"/></Offset></Anchor></Anchors>
+				<Anchors><Anchor point="BOTTOMRIGHT" relativeTo="Atr_HeadingsBar" relativePoint="TOPRIGHT"><Offset><AbsDimension x="0" y="1"/></Offset></Anchor></Anchors>
 				
 				<Frames>
 					<Button name="$parentTab3" inherits="TabButtonTemplate" id="3" text="Other">
@@ -1031,14 +1046,23 @@
 
    <!-- Buy Confirmation screen --> 
 
-	<Frame name="Atr_Buy_Confirm_Frame" inherits="AuctionatorDialog" toplevel="true" parent="UIParent" frameStrata="FULLSCREEN_DIALOG" enableMouse="true" hidden="true">
-		<Size><AbsDimension x="390" y="180" /></Size>		
-		<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="270" y="-290"/></Offset></Anchor></Anchors>
+	<Frame name="Atr_Buy_Confirm_Frame" inherits="AuctionatorDialog" toplevel="true" parent="UIParent" frameStrata="FULLSCREEN_DIALOG" enableMouse="true" enableKeyboard="true" hidden="true">
+		<Size><AbsDimension x="390" y="180" /></Size>
+		<Anchors><Anchor point="CENTER"/></Anchors>
 
 		<Scripts>
 			<OnUpdate>
 				Atr_Buy_Confirm_Update();
 			</OnUpdate>
+			<OnKeyDown>
+				if (key == "ENTER" or key == "NUMPADENTER") then
+					if (Atr_Buy_Confirm_OKBut and Atr_Buy_Confirm_OKBut:IsEnabled()) then
+						Atr_Buy_Confirm_OK();
+					end
+				elseif (key == "ESCAPE") then
+					Atr_Buy_Cancel();
+				end
+			</OnKeyDown>
 		</Scripts>
 
 		<Layers>
@@ -1090,6 +1114,16 @@
 							</Anchor>
 						</Anchors>
 						<FontString inherits="ChatFontNormal" bytes="64" justifyH="CENTER" />
+						<Scripts>
+							<OnEnterPressed>
+								if (Atr_Buy_Confirm_OKBut and Atr_Buy_Confirm_OKBut:IsEnabled()) then
+									Atr_Buy_Confirm_OK();
+								end
+							</OnEnterPressed>
+							<OnEscapePressed>
+								Atr_Buy_Cancel();
+							</OnEscapePressed>
+						</Scripts>
 					</EditBox>
 				</Frames>
 			</Frame>
@@ -1138,8 +1172,8 @@
    <!-- Check Active screen --> 
 
 	<Frame name="Atr_CheckActives_Frame" inherits="AuctionatorDialog" toplevel="true" parent="UIParent" frameStrata="FULLSCREEN_DIALOG" enableMouse="true" hidden="true">
-		<Size><AbsDimension x="350" y="190" /></Size>		
-		<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="190" y="-220"/></Offset></Anchor></Anchors>
+		<Size><AbsDimension x="350" y="190" /></Size>
+		<Anchors><Anchor point="CENTER"/></Anchors>
 
 		<Layers>
 			<Layer level="BACKGROUND">
@@ -1169,12 +1203,12 @@
 		</Frames>
 	</Frame>
 
-   <!-- Confirm Cancel Auction screen --> 
+   <!-- Confirm Cancel Auction screen -->
 
 	<Frame name="Atr_CancelAuction_Confirm_Frame" inherits="AuctionatorDialog" toplevel="true" parent="UIParent" enableMouse="true" frameStrata="DIALOG" hidden="true">
-		<Size><AbsDimension x="340" y="115" /></Size>		
-		<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="40" y="-390"/></Offset></Anchor></Anchors>
-	
+		<Size><AbsDimension x="340" y="115" /></Size>
+		<Anchors><Anchor point="CENTER"/></Anchors>
+
 		<Layers>
 			<Layer level="BACKGROUND">
 				<FontString inherits="GameFontNormal" name="$parent_text" spacing="3" text="Really cancel?">
@@ -1182,20 +1216,20 @@
 				</FontString>
 			</Layer>
 		</Layers>
-	
+
 		<Frames>
-			<Button inherits="UIPanelButtonTemplate" text="Leave it">
-				<Size><AbsDimension x="60" y="22"/></Size>
-				<Anchors><Anchor point="BOTTOMRIGHT"><Offset><AbsDimension x="-50" y="16"/></Offset></Anchor></Anchors>
+			<Button name="Atr_CancelUndercut_No_Button" inherits="UIPanelButtonTemplate" text="Leave it">
+				<Size><AbsDimension x="90" y="22"/></Size>
+				<Anchors><Anchor point="BOTTOMRIGHT"><Offset><AbsDimension x="-25" y="16"/></Offset></Anchor></Anchors>
 				<Scripts><OnClick>Atr_CancelUndercut_Confirm(false);</OnClick></Scripts>
 			</Button>
-			<Button inherits="UIPanelButtonTemplate" text="Cancel My Auction">
-				<Size><AbsDimension x="60" y="22"/></Size>
-				<Anchors><Anchor point="BOTTOMRIGHT"><Offset><AbsDimension x="-150" y="16"/></Offset></Anchor></Anchors>
+			<Button name="Atr_CancelUndercut_Yes_Button" inherits="UIPanelButtonTemplate" text="Cancel My Auction">
+				<Size><AbsDimension x="140" y="22"/></Size>
+				<Anchors><Anchor point="RIGHT" relativeTo="Atr_CancelUndercut_No_Button" relativePoint="LEFT"><Offset><AbsDimension x="-10" y="0"/></Offset></Anchor></Anchors>
 				<Scripts><OnClick>Atr_CancelUndercut_Confirm(true);</OnClick></Scripts>
 			</Button>
 		</Frames>
-		
+
 	</Frame>
 
 
@@ -1209,8 +1243,8 @@
 
 
 	<Frame name="Atr_FullScanFrame" inherits="AuctionatorDialog" toplevel="true" parent="UIParent" frameStrata="DIALOG" enableMouse="true" hidden="true">
-		<Size><AbsDimension x="460" y="420" /></Size>		
-		<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="220" y="-130"/></Offset></Anchor></Anchors>
+		<Size><AbsDimension x="520" y="525" /></Size>
+		<Anchors><Anchor point="CENTER"/></Anchors>
 
 		<Layers>
 			<Layer level="ARTWORK">
@@ -1218,10 +1252,10 @@
 					<Size x="310" y="64"/>
 					<Anchors><Anchor point="TOP"><Offset x="0" y="12"/></Anchor></Anchors>
 				</Texture>
-				<FontString inherits="GameFontNormal" text="Full Scan">
+				<FontString name="Atr_FullScanTitle" inherits="GameFontNormal" text="Targeted 2-Item Scanner">
 					<Anchors><Anchor point="TOP"><Offset x="0" y="-2"/></Anchor></Anchors>
 				</FontString>
-				<FontString name="Atr_FullScanNextLabel" inherits="GameFontNormal" text="Next scan allowed:">
+				<FontString name="Atr_FullScanNextLabel" inherits="GameFontNormal" text="Query status:">
 					<Anchors><Anchor point="TOPLEFT"><Offset x="27" y="-55"/></Anchor></Anchors>
 				</FontString>
 				<FontString name="Atr_FullScanNext" inherits="GameFontHighlight">
@@ -1347,8 +1381,8 @@
    <!-- Buy Confirmation screen --> 
 
 	<Frame name="Atr_Adv_Search_Dialog" inherits="AuctionatorDialog" toplevel="true" parent="UIParent" frameStrata="FULLSCREEN_DIALOG" enableMouse="true" hidden="true">
-		<Size><AbsDimension x="480" y="320" /></Size>		
-		<Anchors><Anchor point="TOPLEFT"><Offset><AbsDimension x="270" y="-160"/></Offset></Anchor></Anchors>
+		<Size><AbsDimension x="480" y="320" /></Size>
+		<Anchors><Anchor point="CENTER"/></Anchors>
 
 		<Layers>
 			<Layer level="ARTWORK">

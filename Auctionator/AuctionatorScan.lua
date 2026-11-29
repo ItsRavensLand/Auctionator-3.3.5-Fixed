@@ -1,4 +1,4 @@
-local _, addonTable = ...;
+local addonName, addonTable = ...; 
 local zc = addonTable.zc;
 
 KM_NULL_STATE	= 0;
@@ -7,6 +7,9 @@ KM_INQUERY		= 2;
 KM_POSTQUERY	= 3;
 KM_ANALYZING	= 4;
 KM_SETTINGSORT	= 5;
+
+local AUCTION_CLASS_WEAPON = 1;
+local AUCTION_CLASS_ARMOR  = 2;
 
 local gAllScans = {};
 
@@ -47,13 +50,13 @@ function AtrSearch:Init (searchText, exact, rescanThreshold, callback)
 	end
 
 	self.origSearchText = searchText;
-
+	
 	if (not exact) then
 		if (zc.StringStartsWith (searchText, "\"") and zc.StringEndsWith (searchText, "\"")) then
 			searchText = string.sub (searchText, 2, searchText:len()-1);
 			exact = true;
 		end
-	end
+	end		
 
 	self.searchText			= searchText;
 	self.exact				= exact;
@@ -64,8 +67,8 @@ function AtrSearch:Init (searchText, exact, rescanThreshold, callback)
 	self.sortedScans		= nil;
 	self.sortHow			= ATR_SORTBY_PRICE_ASC;
 	self.callback			= callback;
-
-	if (exact) then
+	
+	if (exact) then	
 
 		if (rescanThreshold and rescanThreshold > 0) then
 			local scan = Atr_FindScan (searchText);
@@ -73,13 +76,13 @@ function AtrSearch:Init (searchText, exact, rescanThreshold, callback)
 				self.items[searchText] = scan;
 			end
 		end
-
-		if (not self.items[searchText]) then
+		
+		if (not self.items[searchText]) then		
 			self.items[searchText] = Atr_FindScanAndInit (searchText);
 		end
-
+		
 	end
-
+	
 end
 
 -----------------------------------------
@@ -109,7 +112,7 @@ function Atr_FindScan (itemName, init)
 	elseif (init) then
 		gAllScans[itemNameLC]:Init (itemName);
 	end
-
+	
 	return gAllScans[itemNameLC];
 end
 
@@ -119,7 +122,7 @@ function Atr_ClearScanCache ()
 
 --	zc.msg_red ("Clearing Scan Cache");
 
-	for a,_ in pairs (gAllScans) do
+	for a,v in pairs (gAllScans) do
 		if (a ~= "nil") then
 			gAllScans[a] = nil;
 		end
@@ -145,7 +148,7 @@ function AtrScan:Init (itemName)
 	self.numYourSingletons	= 0;
 	self.itemTextColor 		= { 1.0, 1.0, 1.0 };
 	self.searchText			= nil;
-
+	
 	self:UpdateItemLink (Atr_GetItemLink (itemName));
 end
 
@@ -154,16 +157,16 @@ end
 function AtrScan:UpdateItemLink (itemLink)
 
 	self.itemLink = itemLink;
-
+	
 	if (itemLink) then
-
+	
 		Atr_AddToItemLinkCache (self.itemName, itemLink);
 
 		local _, _, quality, _, _, sType, sSubType = GetItemInfo(itemLink);
 
 		self.itemQuality	= quality;
 		self.itemClass		= Atr_ItemType2AuctionClass (sType);
-		self.itemSubclass	= Atr_SubType2AuctionSubclass (self.itemClass, sSubType);
+		self.itemSubclass	= Atr_SubType2AuctionSubclass (self.itemClass, sSubType);	
 
 		self.itemTextColor = { 1.0, 1.0, 1.0 };
 
@@ -185,7 +188,7 @@ function AtrSearch:NumScans()
 	end
 
 	local count = 0;
-	for _,_ in pairs (self.items) do
+	for name,scn in pairs (self.items) do
 		count = count + 1;
 	end
 
@@ -211,8 +214,11 @@ function AtrSearch:GetFirstScan()
 		return self.sortedScans[1];
 	end
 
-	local _, scn = next(self.items);
-	return scn;
+	for name,scn in pairs (self.items) do
+		return scn;
+	end
+	
+	return nil;
 
 end
 
@@ -224,11 +230,11 @@ function AtrSearch:Start ()
     if (self.searchText == "") then
         return;
     end
-
+	
 	if (Atr_IsCompoundSearch (self.searchText)) then
-
+			
 		local _, itemClass = Atr_ParseCompoundSearch (self.searchText);
-
+	
 		if (itemClass == 0) then
 			Atr_Error_Display (ZT("The first part of this compound\n\nsearch is not a valid category."));
 			return;
@@ -237,11 +243,11 @@ function AtrSearch:Start ()
 		self.sortHow = ATR_SORTBY_PRICE_DES;
 
 	end
-
+	
 	self.processing_state = KM_SETTINGSORT;
     -- mark when this search started so callers can enforce a hard timeout
     self.started_when = (gAtr_ptime or 0);
-
+	
 	SortAuctionClearSort ("list");
 
 	BrowseName:SetText (self.searchText);		-- not necessary but nice when user switches to Browse tab
@@ -252,7 +258,7 @@ function AtrSearch:Start ()
     self.prequery_when     = (gAtr_ptime or 0);
 
     self:Continue();
-
+    
 end
 
 -----------------------------------------
@@ -277,12 +283,12 @@ function AtrSearch:CheckForDuplicatePage ()
 --		zc.msg_red ("DUPLICATE PAGE FOUND: ", "  current_page: ", self.current_page, "  numDupPages: ", self.query.numDupPages);
 
 		self.current_page	= self.current_page - 1;   -- requery the page
-
+		
 		self.processing_state = KM_PREQUERY;
         -- entering PREQUERY again after detecting duplicate page
         self.prequery_when   = (gAtr_ptime or 0);
 	end
-
+		
 	return isDup;
 end
 
@@ -315,15 +321,16 @@ function AtrSearch:AnalyzeResultsPage()
 
 	if (numBatchAuctions > 0) then
 
+		local x;
 
 		for x = 1, numBatchAuctions do
 
-			local name, texture, count, _, _, _, _, _, buyoutPrice, _, _, owner = GetAuctionItemInfo("list", x);
+			local name, texture, count, quality, canUse, level, minBid, minIncrement, buyoutPrice, bidAmount, highBidder, owner = GetAuctionItemInfo("list", x);
 
 			if (owner == nil) then
 				numNilOwners = numNilOwners + 1;
 			end
-
+			
 			local exactMatch = zc.StringSame (name, self.searchText);
 
 			if (exactMatch or not self.exact) then
@@ -339,13 +346,13 @@ function AtrSearch:AnalyzeResultsPage()
                         self.items[name].texture = texture
                     end
                 end
-
+                
 				local curpage = (tonumber(self.current_page)-1);
 
 				local scn = self.items[name];
 
 				scn:AddScanItem (name, count, buyoutPrice, owner, 1, curpage);
-
+				
 				if (scn.itemLink == nil or self.itemClass == nil) then
 					scn:UpdateItemLink (GetAuctionItemLink("list", x));
 				end
@@ -353,11 +360,11 @@ function AtrSearch:AnalyzeResultsPage()
 				if (self.callback) then
 					self.callback (x, numBatchAuctions, count, buyoutPrice, owner);
 				end
-
+				
 			end
 		end
 	end
-
+	
 	local done = (numBatchAuctions < 50);
 
 	if (not done) then
@@ -365,28 +372,29 @@ function AtrSearch:AnalyzeResultsPage()
         -- entering PREQUERY to request next page
         self.prequery_when   = (gAtr_ptime or 0);
     end
-
+	
 	return done;
 end
 
 -----------------------------------------
 
-function AtrScan:AddScanItem (_name, stackSize, buyoutPrice, owner, numAuctions, curpage)
+function AtrScan:AddScanItem (name, stackSize, buyoutPrice, owner, numAuctions, curpage)
 
 	local sd = {};
+	local i;
 
 	if (numAuctions == nil) then
 		numAuctions = 1;
 	end
 
-	for _ = 1, numAuctions do
+	for i = 1, numAuctions do
 		sd["stackSize"]		= stackSize;
 		sd["buyoutPrice"]	= buyoutPrice;
 		sd["owner"]			= owner;
 		sd["pagenum"]		= curpage;
 
 		tinsert (self.scanData, sd);
-
+		
 		if (buyoutPrice) then
 			local itemPrice = math.floor (buyoutPrice / stackSize);
 
@@ -414,7 +422,7 @@ function AtrScan:AddSDXToScan (price, owner, volume)	-- helper function for AddE
 
 		tinsert (self.scanData, sd);
 	end
-
+	
 end
 
 -----------------------------------------
@@ -428,19 +436,19 @@ function AtrScan:AddExternalDataToScan ()
 	-- Wowecon
 
 	if (Wowecon and Wowecon.API) then
-
+	
 		local priceG, volG = Wowecon.API.GetAuctionPrice_ByLink (self.itemLink, Wowecon.API.GLOBAL_PRICE)
 		local priceS, volS = Wowecon.API.GetAuctionPrice_ByLink (self.itemLink, Wowecon.API.SERVER_PRICE)
 
 		self:AddSDXToScan (priceG, "__wowEconG", volG);
 		self:AddSDXToScan (priceS, "__wowEconS", volS);
-
+		
 	end
-
+	
 	-- GoingPrice Wowhead
-
+	
 	local id = zc.ItemIDfromLink (self.itemLink);
-
+	
 	id = tonumber(id);
 
 	if (GoingPrice_Wowhead_Data and GoingPrice_Wowhead_Data[id] and GoingPrice_Wowhead_SV._index) then
@@ -448,25 +456,25 @@ function AtrScan:AddExternalDataToScan ()
 
 		if (index ~= nil) then
 			local price = GoingPrice_Wowhead_Data[id][index];
-
+		
 			self:AddSDXToScan (price, "__wowHead");
 		end
 	end
 
 	-- GoingPrice Allakhazam
-
+	
 	if (GoingPrice_Allakhazam_Data and GoingPrice_Allakhazam_Data[id] and GoingPrice_Allakhazam_SV._index) then
 		local index = GoingPrice_Allakhazam_SV._index["Median"];
 
 		if (index ~= nil) then
 			local price = GoingPrice_Allakhazam_Data[id][index];
-
+		
 			self:AddSDXToScan (price, "__allakhazam");
 		end
 	end
 
 	-- most recent historical price
-
+	
 	local price = Atr_Process_Historydata();
 	if (price ~= nil) then
 		self:AddSDXToScan (price, "__atrLast");
@@ -476,12 +484,15 @@ end
 
 -----------------------------------------
 
-function AtrScan:SubtractScanItem (_name, stackSize, buyoutPrice)
+function AtrScan:SubtractScanItem (name, stackSize, buyoutPrice)
+
+	local sd;
+	local i;
 
 	for i,sd in ipairs (self.scanData) do
-
+		
 		if (sd.stackSize == stackSize and sd.buyoutPrice == buyoutPrice) then
-
+			
 			tremove (self.scanData, i);
 			return;
 		end
@@ -492,7 +503,7 @@ end
 -----------------------------------------
 
 function Atr_IsCompoundSearch (searchString)
-
+	
 	return zc.StringContains (searchString, ">") or zc.StringContains (searchString, "/");
 end
 
@@ -507,14 +518,15 @@ function Atr_ParseCompoundSearch (searchString)
 	end
 
 	local tbl	= { strsplit (delim, searchString) };
-
+	
 	local queryString	= "";
 	local itemClass		= 0;
 	local itemSubclass	= 0;
 	local minLevel		= nil;
 	local maxLevel		= nil;
 	local prevWasItemClass;
-
+	local n;
+	
 	for n = 1,#tbl do
 		local s = tbl[n];
 
@@ -526,11 +538,11 @@ function Atr_ParseCompoundSearch (searchString)
 			elseif (maxLevel == nil) then
 				maxLevel = tonumber(s);
 			end
-
+			
 			handled = true;
 			prevWasItemClass = false;
 		end
-
+		
 		if (not handled and prevWasItemClass and itemSubclass == 0) then
 			itemSubclass = Atr_SubType2AuctionSubclass (itemClass, s);
 			if (itemSubclass > 0) then
@@ -538,7 +550,7 @@ function Atr_ParseCompoundSearch (searchString)
 				prevWasItemClass = false;
 			end
 		end
-
+		
 		if (not handled and itemClass == 0) then
 
 			itemClass = Atr_ItemType2AuctionClass (s);
@@ -548,11 +560,12 @@ function Atr_ParseCompoundSearch (searchString)
 				handled = true;
 			end
 		end
-
+		
 		if (not handled) then
 			queryString = s;
+			handled = true;
 		end
-	end
+	end	
 
 	return queryString, itemClass, itemSubclass, minLevel, maxLevel;
 end
@@ -568,12 +581,12 @@ function AtrSearch:Continue()
 		local queryString = self.searchText;
 
 --	zc.md (queryString.."  page:"..self.current_page);
-
+		
 		local itemClass		= 0;
 		local itemSubclass	= 0;
 		local minLevel		= nil;
 		local maxLevel		= nil;
-
+		
 		if (self.exact) then
 			local scn = self:GetFirstScan();
 			itemClass		= scn.itemClass;
@@ -581,9 +594,9 @@ function AtrSearch:Continue()
 		end
 
 		if (Atr_IsCompoundSearch(queryString)) then
-
+		
 			queryString, itemClass, itemSubclass, minLevel, maxLevel = Atr_ParseCompoundSearch (queryString);
-
+		
 		end
 
 		queryString = zc.UTF8_Truncate (queryString,63);	-- attempting to reduce number of disconnects
@@ -610,10 +623,10 @@ local function Atr_SortScans (x, y)
 
 	local xprice = 0;
 	local yprice = 0;
-
+	
 	if (x.absoluteBest) then	xprice = zc.round(x.absoluteBest.buyoutPrice/x.absoluteBest.stackSize);		end;
 	if (y.absoluteBest) then	yprice = zc.round(y.absoluteBest.buyoutPrice/y.absoluteBest.stackSize);		end;
-
+	
 	if (gSortScansBy == ATR_SORTBY_PRICE_ASC) then		return xprice < yprice;		end
 	if (gSortScansBy == ATR_SORTBY_PRICE_DES) then		return xprice > yprice;		end
 
@@ -624,42 +637,44 @@ end
 function AtrSearch:Finish()
 
 	local finishTime = time();
-
+	
 	self.processing_state	= KM_NULL_STATE;
 	self.current_page		= -1;
 	self.query_sent_when	= nil;
-
+	
 	self.sortedScans = nil;
-
+	
+	local wasExactSearch = (self:NumScans() == 1);		-- search returned only 1 item
+	
 	local x = 1;
 	self.sortedScans = {};
-
-	for _,scn in pairs (self.items) do
-
+	
+	for name,scn in pairs (self.items) do
+	
 		self.sortedScans[x] = scn;
 		x = x + 1;
-
+		
 		scn.whenScanned		= finishTime;
 		scn.searchText		= self.searchText;
 
 		scn:CondenseAndSort ();
 
 		-- update the fullscan DB
-
+		
 		local newprice = Atr_CalcNewDBprice (scn.itemName, scn.lowprices);
-
+		
 		if (newprice > 0) then
 			if (scn.itemQuality + 1 >= AUCTIONATOR_SCAN_MINLEVEL) then
 				gAtr_ScanDB[scn.itemName] = newprice;
 			end
 		end
 	end
-
+	
 	Atr_ClearBrowseListings();
-
+	
 	gSortScansBy = self.sortHow;
 	table.sort (self.sortedScans, Atr_SortScans);
-
+	
 end
 
 -----------------------------------------
@@ -697,7 +712,7 @@ function AtrSearch:UpdateArrows()
 
 	Atr_Col1_Heading_ButtonArrow:Hide();
 	Atr_Col3_Heading_ButtonArrow:Hide();
-
+	
 	if (self.sortHow == ATR_SORTBY_PRICE_ASC) then
 		Atr_Col1_Heading_ButtonArrow:Show();
 		Atr_Col1_Heading_ButtonArrow:SetTexCoord(0, 0.5625, 0, 1.0);
@@ -716,11 +731,11 @@ end
 -----------------------------------------
 
 function Atr_ClearBrowseListings()
-
+	
 	local start = time();
 
 	while (time() - start < 5) do
-
+	
 		if (CanSendAuctionQuery()) then
 			QueryAuctionItems("xyzzy", 43, 43, 0, 7, 0);
 			break;
@@ -745,13 +760,14 @@ function AtrScan:CondenseAndSort ()
 
 	self.sortedData	= {};
 
+	local i,sd;
 	local conddata = {};
 
-	for _,sd in ipairs (self.scanData) do
+	for i,sd in ipairs (self.scanData) do
 
 		local ownerCode = "x";
 		local dataType  = "n";		-- normal
-
+		
 		if (sd.owner == UnitName("player")) then
 			ownerCode = "y";
 --		elseif (Atr_IsMyToon (sd.owner)) then
@@ -785,15 +801,15 @@ function AtrScan:CondenseAndSort ()
 			data.count			= 1;
 			data.type			= dataType;
 			data.yours			= (ownerCode == "y");
-
+			
 			if (ownerCode ~= "x" and ownerCode ~= "y") then
 				data.altname = ownerCode;
 			end
-
+			
 			if (sd.volume) then
 				data.volume = sd.volume;
 			end
-
+			
 			conddata[key] = data;
 		end
 
@@ -803,7 +819,9 @@ function AtrScan:CondenseAndSort ()
 
 	local n = 1;
 
-	for _,v in pairs (conddata) do
+	local i, v;
+
+	for i,v in pairs (conddata) do
 		self.sortedData[n] = v;
 		n = n + 1;
 	end
@@ -831,9 +849,11 @@ function AtrScan:AnalyzeSortData ()
 	self.yourWorstPrice			= nil;
 	self.numYourSingletons		= 0;
 
+	local j, sd;
+
 	----- find the best price per stacksize and overall -----
 
-	for _,sd in ipairs(self.sortedData) do
+	for j,sd in ipairs(self.sortedData) do
 
 		if (sd.type == "n") then
 
@@ -850,16 +870,16 @@ function AtrScan:AnalyzeSortData ()
 				if (self.absoluteBest == nil or self.absoluteBest.itemPrice > sd.itemPrice) then
 					self.absoluteBest = sd;
 				end
-
+				
 				if (sd.yours) then
 					if (self.yourBestPrice == nil or self.yourBestPrice > sd.itemPrice) then
 						self.yourBestPrice = sd.itemPrice;
 					end
-
+					
 					if (self.yourWorstPrice == nil or self.yourWorstPrice < sd.itemPrice) then
 						self.yourWorstPrice = sd.itemPrice;
 					end
-
+					
 					if (sd.stackSize == 1) then
 						self.numYourSingletons = self.numYourSingletons + sd.count;
 					end
@@ -876,13 +896,14 @@ end
 -----------------------------------------
 
 function AtrScan:FindInSortedData (stackSize, buyoutPrice)
+	local j = 1;
 	for j = 1,#self.sortedData do
 		sd = self.sortedData[j];
 		if (sd.stackSize == stackSize and sd.buyoutPrice == buyoutPrice and sd.yours) then
 			return j;
 		end
 	end
-
+	
 	return 0;
 end
 
@@ -901,6 +922,8 @@ function AtrScan:FindMatchByStackSize (stackSize)
 
 	local numrows = #self.sortedData;
 
+	local n;
+
 	for n = 1,numrows do
 
 		local data = self.sortedData[n];
@@ -912,7 +935,7 @@ function AtrScan:FindMatchByStackSize (stackSize)
 	end
 
 	return index;
-
+	
 end
 
 -----------------------------------------
@@ -921,6 +944,7 @@ function AtrScan:FindMatchByYours ()
 
 	local index = nil;
 
+	local j;
 	for j = 1,#self.sortedData do
 		sd = self.sortedData[j];
 		if (sd.yours) then
@@ -939,6 +963,7 @@ function AtrScan:FindCheapest ()
 
 	local index = nil;
 
+	local j;
 	for j = 1,#self.sortedData do
 		sd = self.sortedData[j];
 		if (sd.itemPrice > 0) then
@@ -958,13 +983,13 @@ function AtrScan:GetNumAvailable ()
 
 	local num = 0;
 
-	local data;
+	local j, data;
 	for j = 1,#self.sortedData do
 
 		data = self.sortedData[j];
 		num = num + (data.count * data.stackSize);
 	end
-
+	
 	return num;
 end
 
@@ -975,7 +1000,7 @@ function AtrScan:IsNil ()
 	if (self.itemName == nil or self.itemName == "" or self.itemName == "nil") then
 		return true;
 	end
-
+	
 	return false;
 end
 
@@ -991,6 +1016,11 @@ ATR_FSS_NULL		= 0;
 gAtr_FullScanState		= ATR_FS_NULL;
 gAtr_FullScanSubState	= ATR_FSS_NULL;
 
+local gAtr_FullScanIsSlowScan;
+
+local gAtr_SlowScanClass = nil;
+local gAtr_SlowScanSubClass = nil;
+
 local gAtr_FullScanStart;
 local gAtr_FullScanDur;
 -- Track timeout state and reason for stopping early
@@ -1002,11 +1032,12 @@ gAtr_FullScanStopReason = nil;
 function Atr_GetDBsize()
 
 	local n = 0;
+	local a,v;
 
-	for _,_ in pairs (gAtr_ScanDB) do
+	for a,v in pairs (gAtr_ScanDB) do
 		n = n + 1;
 	end
-
+	
 	return n;
 end
 
@@ -1016,49 +1047,960 @@ end
 local gNumAdded, gNumUpdated;
 
 -----------------------------------------
+-- Targeted 2-Item Scanner implementation
+-----------------------------------------
 
-function Atr_FullScanStart()
+gAtr_TargetScan = {
+	active           = false,
+	queue            = {},
+	currentIndex     = 0,
+	waitingToSend    = false,
+	waitingForUpdate = false,
+	throttleTimer    = 0,
+	timeout          = 0,
+	results          = {},
+};
 
-	local _, canQueryAll = CanSendAuctionQuery();
+function Atr_Trim(str)
+	if (not str or type(str) ~= "string") then return ""; end
+	return (str:gsub("^%s*(.-)%s*$", "%1"));
+end
 
-	if (canQueryAll) then
+if (zc and not zc.Trim) then
+	zc.Trim = Atr_Trim;
+end
 
-		Atr_FullScanStatus:SetText (ZT("Scanning").."...");
-		Atr_FullScanStartButton:Disable();
-		Atr_FullScanDone:Disable();
+function Atr_ExtractItemName(text)
+	if (not text) then return ""; end
+	text = Atr_Trim(text);
+	local name = text:match("%[(.-)%]");
+	if (name and name ~= "") then
+		return Atr_Trim(name);
+	end
+	return text;
+end
 
-		gAtr_FullScanStart = time();
-		gAtr_FullScanDur   = nil;
-		gAtr_FullScanTimedOut = false;
-		gAtr_FullScanStopReason = nil;
+function Atr_FormatMoneyOrNone(copper)
+	if (not copper or copper <= 0) then
+		return "|cff888888None|r";
+	end
+	return zc.priceToMoneyString(copper);
+end
 
-		SortAuctionClearSort ("list");
+function Atr_PrintPriceComparison(item1, item2, res1, res2)
+	local headerColor = "|cff00ff00";
+	local item1Color  = "|cff00ffff";
+	local item2Color  = "|cffffaa00";
+	local subColor    = "|cffffff99";
+	local grayColor   = "|cffaaaaaa";
 
-		gNumAdded = 0;
-		gNumUpdated = 0;
+	DEFAULT_CHAT_FRAME:AddMessage(headerColor .. "==================================================");
+	DEFAULT_CHAT_FRAME:AddMessage(headerColor .. "[Auctionator] Targeted 2-Item Price Comparison:|r");
+	DEFAULT_CHAT_FRAME:AddMessage(headerColor .. "--------------------------------------------------");
 
-		QueryAuctionItems ("", nil, nil, 0, 0, 0, 0, 0, 0, true);
-        gAtr_FullScanState = ATR_FS_STARTED;
+	-- Item 1
+	DEFAULT_CHAT_FRAME:AddMessage(item1Color .. "[1] " .. (item1 or "Unknown") .. "|r");
+	if (res1 and res1.totalAuctions and res1.totalAuctions > 0) then
+		local buyoutStr = Atr_FormatMoneyOrNone(res1.lowestBuyout);
+		local bidStr    = Atr_FormatMoneyOrNone(res1.lowestBid);
+		DEFAULT_CHAT_FRAME:AddMessage(string.format("  " .. subColor .. "Lowest Buyout:|r %s (ea) | Stack of %d: %s", buyoutStr, res1.lowestBuyoutStack or 1, Atr_FormatMoneyOrNone(res1.lowestBuyoutTotal)));
+		DEFAULT_CHAT_FRAME:AddMessage(string.format("  " .. subColor .. "Seller:|r %s | " .. subColor .. "Available (page 0):|r %d items (%d auctions)", res1.lowestBuyoutSeller or "Unknown", res1.totalQuantity or 0, res1.totalAuctions or 0));
+		DEFAULT_CHAT_FRAME:AddMessage(string.format("  " .. subColor .. "Lowest Bid:|r %s (ea) | Seller: %s", bidStr, res1.lowestBidSeller or "Unknown"));
+	else
+		DEFAULT_CHAT_FRAME:AddMessage("  " .. grayColor .. "No active auctions found on page 0.|r");
 	end
 
+	DEFAULT_CHAT_FRAME:AddMessage(headerColor .. "--------------------------------------------------");
+
+	-- Item 2
+	DEFAULT_CHAT_FRAME:AddMessage(item2Color .. "[2] " .. (item2 or "Unknown") .. "|r");
+	if (res2 and res2.totalAuctions and res2.totalAuctions > 0) then
+		local buyoutStr = Atr_FormatMoneyOrNone(res2.lowestBuyout);
+		local bidStr    = Atr_FormatMoneyOrNone(res2.lowestBid);
+		DEFAULT_CHAT_FRAME:AddMessage(string.format("  " .. subColor .. "Lowest Buyout:|r %s (ea) | Stack of %d: %s", buyoutStr, res2.lowestBuyoutStack or 1, Atr_FormatMoneyOrNone(res2.lowestBuyoutTotal)));
+		DEFAULT_CHAT_FRAME:AddMessage(string.format("  " .. subColor .. "Seller:|r %s | " .. subColor .. "Available (page 0):|r %d items (%d auctions)", res2.lowestBuyoutSeller or "Unknown", res2.totalQuantity or 0, res2.totalAuctions or 0));
+		DEFAULT_CHAT_FRAME:AddMessage(string.format("  " .. subColor .. "Lowest Bid:|r %s (ea) | Seller: %s", bidStr, res2.lowestBidSeller or "Unknown"));
+	else
+		DEFAULT_CHAT_FRAME:AddMessage("  " .. grayColor .. "No active auctions found on page 0.|r");
+	end
+
+	-- Direct comparison summary if both have buyout
+	if (res1 and res2 and res1.lowestBuyout and res2.lowestBuyout and res1.lowestBuyout > 0 and res2.lowestBuyout > 0) then
+		DEFAULT_CHAT_FRAME:AddMessage(headerColor .. "--------------------------------------------------");
+		DEFAULT_CHAT_FRAME:AddMessage(subColor .. "Comparison Summary:|r");
+		local diff = math.abs(res1.lowestBuyout - res2.lowestBuyout);
+		local diffStr = zc.priceToMoneyString(diff);
+		if (res1.lowestBuyout < res2.lowestBuyout) then
+			local ratio = (res2.lowestBuyout / res1.lowestBuyout);
+			DEFAULT_CHAT_FRAME:AddMessage(string.format("  • " .. item1Color .. "%s|r is cheaper by %s (ea)", item1, diffStr));
+			DEFAULT_CHAT_FRAME:AddMessage(string.format("  • Ratio: 1x " .. item2Color .. "%s|r = %.2fx " .. item1Color .. "%s|r", item2, ratio, item1));
+		elseif (res2.lowestBuyout < res1.lowestBuyout) then
+			local ratio = (res1.lowestBuyout / res2.lowestBuyout);
+			DEFAULT_CHAT_FRAME:AddMessage(string.format("  • " .. item2Color .. "%s|r is cheaper by %s (ea)", item2, diffStr));
+			DEFAULT_CHAT_FRAME:AddMessage(string.format("  • Ratio: 1x " .. item1Color .. "%s|r = %.2fx " .. item2Color .. "%s|r", item1, ratio, item2));
+		else
+			DEFAULT_CHAT_FRAME:AddMessage("  • Both items have identical lowest buyout (" .. Atr_FormatMoneyOrNone(res1.lowestBuyout) .. ")");
+		end
+	end
+
+	DEFAULT_CHAT_FRAME:AddMessage(headerColor .. "==================================================");
+end
+
+function Atr_PrintSavedPriceComparison()
+	if (not AUCTIONATOR_PRICE_COMPARISON_TARGETS or #AUCTIONATOR_PRICE_COMPARISON_TARGETS < 2) then
+		zc.msg_atr("No targeted scan comparison data saved yet.");
+		zc.msg_atr("Run a scan first using: /atr scanitem <Item1>;<Item2>");
+		return;
+	end
+	local item1 = AUCTIONATOR_PRICE_COMPARISON_TARGETS[1];
+	local item2 = AUCTIONATOR_PRICE_COMPARISON_TARGETS[2];
+	local res1  = AUCTIONATOR_PRICE_COMPARISON and AUCTIONATOR_PRICE_COMPARISON[item1];
+	local res2  = AUCTIONATOR_PRICE_COMPARISON and AUCTIONATOR_PRICE_COMPARISON[item2];
+	Atr_PrintPriceComparison(item1, item2, res1, res2);
+end
+
+local function Atr_TargetedScan_SendQuery(index)
+	if (not gAtr_TargetScan or not gAtr_TargetScan.active) then return; end
+	if (index > #gAtr_TargetScan.queue) then
+		Atr_TargetedScan_Complete();
+		return;
+	end
+
+	gAtr_TargetScan.currentIndex = index;
+	local itemName = gAtr_TargetScan.queue[index];
+
+	local canQuery = CanSendAuctionQuery();
+	if (not canQuery) then
+		gAtr_TargetScan.waitingToSend = true;
+		gAtr_TargetScan.throttleTimer = 0.2;
+		if (Atr_FullScanStatus and Atr_FullScanFrame:IsShown()) then
+			Atr_FullScanStatus:SetText(string.format("Waiting for query cooldown (%s)...", itemName));
+		end
+		return;
+	end
+
+	gAtr_TargetScan.waitingToSend = false;
+	gAtr_TargetScan.waitingForUpdate = true;
+	gAtr_TargetScan.timeout = time() + 8;
+
+	if (Atr_FullScanStatus and Atr_FullScanFrame:IsShown()) then
+		Atr_FullScanStatus:SetText(string.format("Scanning [%d/2]: %s...", index, itemName));
+	end
+
+	SortAuctionClearSort("list");
+	QueryAuctionItems(itemName, 0, 0, 0, 0, 0, 0, 0, 0, false);
+end
+
+function Atr_StartTargetedScan(item1, item2)
+	if (not AuctionFrame or not AuctionFrame:IsShown()) then
+		zc.msg_atr("Auction House must be open to perform a targeted scan.");
+		return;
+	end
+
+	item1 = Atr_ExtractItemName(item1);
+	item2 = Atr_ExtractItemName(item2);
+
+	if (not item1 or item1 == "" or not item2 or item2 == "") then
+		zc.msg_atr("Targeted scanner requires two valid item names.");
+		zc.msg_atr("Usage: /atr scanitem <Item1>;<Item2>");
+		return;
+	end
+
+	if (AUCTIONATOR_PRICE_COMPARISON == nil) then
+		AUCTIONATOR_PRICE_COMPARISON = {};
+	end
+	if (AUCTIONATOR_PRICE_COMPARISON_TARGETS == nil) then
+		AUCTIONATOR_PRICE_COMPARISON_TARGETS = {};
+	end
+
+	AUCTIONATOR_PRICE_COMPARISON_TARGETS[1] = item1;
+	AUCTIONATOR_PRICE_COMPARISON_TARGETS[2] = item2;
+
+	if (Atr_TargetScan_Item1) then Atr_TargetScan_Item1:SetText(item1); end
+	if (Atr_TargetScan_Item2) then Atr_TargetScan_Item2:SetText(item2); end
+
+	gAtr_TargetScan.active           = true;
+	gAtr_TargetScan.queue            = { item1, item2 };
+	gAtr_TargetScan.currentIndex     = 1;
+	gAtr_TargetScan.waitingToSend    = false;
+	gAtr_TargetScan.waitingForUpdate = false;
+	gAtr_TargetScan.throttleTimer    = 0;
+	gAtr_TargetScan.results          = {};
+
+	if (Atr_FullScanStartButton and Atr_FullScanFrame:IsShown()) then
+		Atr_FullScanStartButton:Disable();
+	end
+
+	zc.msg_atr(string.format("Starting targeted scan: '|cff00ffff%s|r' vs '|cffffaa00%s|r'...", item1, item2));
+
+	Atr_TargetedScan_SendQuery(1);
+end
+
+function Atr_TargetedScan_OnAuctionUpdate()
+	if (not gAtr_TargetScan or not gAtr_TargetScan.active) then
+		return false;
+	end
+
+	if (not gAtr_TargetScan.waitingForUpdate) then
+		return false;
+	end
+
+	local index = gAtr_TargetScan.currentIndex;
+	local targetItem = gAtr_TargetScan.queue[index];
+	if (not targetItem) then
+		return false;
+	end
+
+	gAtr_TargetScan.waitingForUpdate = false;
+
+	local batchCount, totalCount = GetNumAuctionItems("list");
+	batchCount = batchCount or 0;
+
+	local lowestBuyoutPerItem = 0;
+	local lowestBuyoutStack = 0;
+	local lowestBuyoutTotal = 0;
+	local lowestBuyoutSeller = nil;
+
+	local lowestBidPerItem = 0;
+	local lowestBidStack = 0;
+	local lowestBidTotal = 0;
+	local lowestBidSeller = nil;
+
+	local totalAuctions = 0;
+	local totalQuantity = 0;
+
+	local targetLower = targetItem:lower();
+
+	for i = 1, batchCount do
+		local name, texture, count, quality, canUse, level, minBid, minIncrement, buyoutPrice, bidAmount, highBidder, owner = GetAuctionItemInfo("list", i);
+		if (name and name:lower() == targetLower) then
+			count = (count and count > 0) and count or 1;
+			totalAuctions = totalAuctions + 1;
+			totalQuantity = totalQuantity + count;
+
+			if (buyoutPrice and buyoutPrice > 0) then
+				local perItemBuyout = math.floor(buyoutPrice / count);
+				if (lowestBuyoutPerItem == 0 or perItemBuyout < lowestBuyoutPerItem) then
+					lowestBuyoutPerItem = perItemBuyout;
+					lowestBuyoutStack = count;
+					lowestBuyoutTotal = buyoutPrice;
+					lowestBuyoutSeller = (owner and owner ~= "") and owner or "Unknown";
+				end
+			end
+
+			if (minBid and minBid > 0) then
+				local perItemBid = math.floor(minBid / count);
+				if (lowestBidPerItem == 0 or perItemBid < lowestBidPerItem) then
+					lowestBidPerItem = perItemBid;
+					lowestBidStack = count;
+					lowestBidTotal = minBid;
+					lowestBidSeller = (owner and owner ~= "") and owner or "Unknown";
+				end
+			end
+		end
+	end
+
+	local resultData = {
+		itemName           = targetItem,
+		scanTime           = time(),
+		lowestBuyout       = lowestBuyoutPerItem,
+		lowestBuyoutStack  = lowestBuyoutStack,
+		lowestBuyoutTotal  = lowestBuyoutTotal,
+		lowestBuyoutSeller = lowestBuyoutSeller or "N/A",
+		lowestBid          = lowestBidPerItem,
+		lowestBidStack     = lowestBidStack,
+		lowestBidTotal     = lowestBidTotal,
+		lowestBidSeller    = lowestBidSeller or "N/A",
+		totalAuctions      = totalAuctions,
+		totalQuantity      = totalQuantity,
+	};
+
+	if (AUCTIONATOR_PRICE_COMPARISON == nil) then
+		AUCTIONATOR_PRICE_COMPARISON = {};
+	end
+	AUCTIONATOR_PRICE_COMPARISON[targetItem] = resultData;
+	gAtr_TargetScan.results[index] = resultData;
+
+	local nextIndex = index + 1;
+	if (nextIndex <= #gAtr_TargetScan.queue) then
+		gAtr_TargetScan.currentIndex = nextIndex;
+		gAtr_TargetScan.waitingToSend = true;
+		gAtr_TargetScan.throttleTimer = 1.0;
+	else
+		Atr_TargetedScan_Complete();
+	end
+
+	return true;
+end
+
+function Atr_TargetedScan_OnUpdate(elapsed)
+	if (not gAtr_TargetScan or not gAtr_TargetScan.active) then
+		return;
+	end
+
+	if (gAtr_TargetScan.waitingForUpdate and gAtr_TargetScan.timeout and time() > gAtr_TargetScan.timeout) then
+		local index = gAtr_TargetScan.currentIndex;
+		local targetItem = gAtr_TargetScan.queue[index];
+		zc.msg_atr(string.format("Query timed out for '%s'. Proceeding...", targetItem or ""));
+		gAtr_TargetScan.waitingForUpdate = false;
+
+		local resultData = {
+			itemName           = targetItem or "Unknown",
+			scanTime           = time(),
+			lowestBuyout       = 0,
+			lowestBuyoutStack  = 0,
+			lowestBuyoutTotal  = 0,
+			lowestBuyoutSeller = "Timed Out",
+			lowestBid          = 0,
+			lowestBidStack     = 0,
+			lowestBidTotal     = 0,
+			lowestBidSeller    = "Timed Out",
+			totalAuctions      = 0,
+			totalQuantity      = 0,
+			timedOut           = true,
+		};
+		if (AUCTIONATOR_PRICE_COMPARISON == nil) then AUCTIONATOR_PRICE_COMPARISON = {}; end
+		AUCTIONATOR_PRICE_COMPARISON[targetItem] = resultData;
+		gAtr_TargetScan.results[index] = resultData;
+
+		local nextIndex = index + 1;
+		if (nextIndex <= #gAtr_TargetScan.queue) then
+			gAtr_TargetScan.currentIndex = nextIndex;
+			gAtr_TargetScan.waitingToSend = true;
+			gAtr_TargetScan.throttleTimer = 0.5;
+		else
+			Atr_TargetedScan_Complete();
+		end
+		return;
+	end
+
+	if (gAtr_TargetScan.waitingToSend) then
+		if (gAtr_TargetScan.throttleTimer and gAtr_TargetScan.throttleTimer > 0) then
+			gAtr_TargetScan.throttleTimer = gAtr_TargetScan.throttleTimer - elapsed;
+			return;
+		end
+
+		local canQuery = CanSendAuctionQuery();
+		if (canQuery) then
+			Atr_TargetedScan_SendQuery(gAtr_TargetScan.currentIndex);
+		end
+	end
+end
+
+function Atr_TargetedScan_Complete()
+	if (not gAtr_TargetScan or not gAtr_TargetScan.active) then
+		return;
+	end
+
+	gAtr_TargetScan.active = false;
+	gAtr_TargetScan.waitingToSend = false;
+	gAtr_TargetScan.waitingForUpdate = false;
+
+	local item1 = gAtr_TargetScan.queue[1];
+	local item2 = gAtr_TargetScan.queue[2];
+	local res1  = gAtr_TargetScan.results[1];
+	local res2  = gAtr_TargetScan.results[2];
+
+	if (Atr_FullScanFrame) then
+		Atr_FullScanFrame:Show();
+	end
+	Atr_UpdateTargetScanDisplay(item1, item2, res1, res2);
+
+	if (Atr_FullScanStatus and Atr_FullScanFrame:IsShown()) then
+		Atr_FullScanStatus:SetText("|cff00ff00Scan complete! Results displayed below.|r");
+		if (Atr_FullScanStartButton) then Atr_FullScanStartButton:Enable(); end
+		if (Atr_FullScanDone) then Atr_FullScanDone:Enable(); end
+	end
+
+	PlaySound("AuctionWindowClose");
+end
+
+--------------------------------------------------------------------------------
+-- Sell Tab Live Single-Item Page-0 Scanner & Pricing Verification
+--------------------------------------------------------------------------------
+
+gAtr_SellLiveScan = {
+	active = false,
+	itemName = nil,
+	itemLink = nil,
+	waitingToSend = false,
+	waitingForUpdate = false,
+	timeout = 0,
+};
+
+local gAtr_SellWarning_Text = nil;
+local gAtr_SellControls_Warn = nil;
+
+function Atr_EnsureSellWarningUI()
+	if (gAtr_SellWarning_Text) then gAtr_SellWarning_Text:Hide(); end
+	if (gAtr_SellControls_Warn) then gAtr_SellControls_Warn:Hide(); end
+end
+
+function Atr_SetSellWarning(msg, colorType)
+	Atr_EnsureSellWarningUI();
+
+	if (not Atr_Recommend_Basis_Text) then return; end
+
+	if (not msg or msg == "") then
+		return;
+	end
+
+	local r, g, b = 1.0, 0.25, 0.25; -- RED default
+	if (colorType == "YELLOW") then
+		r, g, b = 1.0, 0.82, 0.0;
+	elseif (colorType == "GREEN") then
+		r, g, b = 0.2, 1.0, 0.2;
+	end
+
+	Atr_Recommend_Basis_Text:SetTextColor(r, g, b);
+	Atr_Recommend_Basis_Text:SetText(msg);
+	Atr_Recommend_Basis_Text:Show();
+end
+
+function Atr_SellLiveScan_SendQuery()
+	if (not gAtr_SellLiveScan.active or not gAtr_SellLiveScan.waitingToSend) then return; end
+
+	if (CanSendAuctionQuery()) then
+		local queryName = zc.UTF8_Truncate(gAtr_SellLiveScan.itemName, 63);
+		QueryAuctionItems(queryName, nil, nil, 0, 0, 0, 0, 0, 0, false);
+		gAtr_SellLiveScan.waitingToSend = false;
+		gAtr_SellLiveScan.waitingForUpdate = true;
+		gAtr_SellLiveScan.timeout = time() + 8;
+	end
+end
+
+function Atr_StartSellLiveQuery(itemName, itemLink)
+	if (not itemName or itemName == "") then return; end
+
+	gAtr_SellLiveScan.active = true;
+	gAtr_SellLiveScan.itemName = itemName;
+	gAtr_SellLiveScan.itemLink = itemLink;
+	gAtr_SellLiveScan.waitingToSend = true;
+	gAtr_SellLiveScan.waitingForUpdate = false;
+	gAtr_SellLiveScan.timeout = time() + 8;
+
+	-- Fall back temporarily to historical price while scanning, displaying yellow scanning notice
+	Atr_ApplyHistoricalFallbackPrice(itemName, itemLink);
+	Atr_SetSellWarning("Scanning live page 0... (Using Historical until verified)", "YELLOW");
+
+	if (CanSendAuctionQuery()) then
+		Atr_SellLiveScan_SendQuery();
+	end
+end
+
+function Atr_SellLiveScan_OnUpdate(elapsed)
+	if (not gAtr_SellLiveScan or not gAtr_SellLiveScan.active) then
+		return;
+	end
+
+	if (not AuctionFrame or not AuctionFrame:IsShown()) then
+		gAtr_SellLiveScan.active = false;
+		gAtr_SellLiveScan.waitingToSend = false;
+		gAtr_SellLiveScan.waitingForUpdate = false;
+		return;
+	end
+
+	if (gAtr_SellLiveScan.waitingToSend) then
+		if (CanSendAuctionQuery()) then
+			Atr_SellLiveScan_SendQuery();
+		elseif (time() > gAtr_SellLiveScan.timeout) then
+			gAtr_SellLiveScan.active = false;
+			gAtr_SellLiveScan.waitingToSend = false;
+			Atr_ApplyHistoricalFallbackPrice(gAtr_SellLiveScan.itemName, gAtr_SellLiveScan.itemLink);
+			Atr_SetSellWarning("Warning: Live query timed out (using historical price)", "RED");
+		end
+		return;
+	end
+
+	if (gAtr_SellLiveScan.waitingForUpdate and time() > gAtr_SellLiveScan.timeout) then
+		gAtr_SellLiveScan.active = false;
+		gAtr_SellLiveScan.waitingForUpdate = false;
+		Atr_ApplyHistoricalFallbackPrice(gAtr_SellLiveScan.itemName, gAtr_SellLiveScan.itemLink);
+		Atr_SetSellWarning("Warning: Live query timed out (using historical price)", "RED");
+	end
+end
+
+function Atr_SellLiveScan_OnAuctionUpdate()
+	if (not gAtr_SellLiveScan or not gAtr_SellLiveScan.active or not gAtr_SellLiveScan.waitingForUpdate) then
+		return false;
+	end
+
+	gAtr_SellLiveScan.waitingForUpdate = false;
+	gAtr_SellLiveScan.active = false;
+
+	local batchCount = GetNumAuctionItems("list") or 0;
+	local targetItem = gAtr_SellLiveScan.itemName;
+	local targetLower = targetItem:lower();
+
+	local lowestBuyout = 0;
+	local lowestBuyoutStack = 1;
+	local lowestBuyoutSeller = nil;
+	local lowestBid = 0;
+	local lowestBidSeller = nil;
+	local totalAuctions = 0;
+	local totalQuantity = 0;
+	local matchingAuctions = {};
+
+	for i = 1, batchCount do
+		local name, texture, count, quality, canUse, level, minBid, minIncrement, buyoutPrice, bidAmount, highBidder, owner = GetAuctionItemInfo("list", i);
+		if (name and name:lower() == targetLower) then
+			count = (count and count > 0) and count or 1;
+			totalAuctions = totalAuctions + 1;
+			totalQuantity = totalQuantity + count;
+
+			if (buyoutPrice and buyoutPrice > 0) then
+				local perItem = math.floor(buyoutPrice / count);
+				if (lowestBuyout == 0 or perItem < lowestBuyout) then
+					lowestBuyout = perItem;
+					lowestBuyoutStack = count;
+					lowestBuyoutSeller = owner or "Unknown";
+				end
+			end
+
+			if (minBid and minBid > 0) then
+				local perItemBid = math.floor(minBid / count);
+				if (lowestBid == 0 or perItemBid < lowestBid) then
+					lowestBid = perItemBid;
+					lowestBidSeller = owner or "Unknown";
+				end
+			end
+
+			tinsert(matchingAuctions, {
+				name = name,
+				count = count,
+				buyoutPrice = buyoutPrice,
+				minBid = minBid,
+				owner = owner or "",
+			});
+		end
+	end
+
+	if (AUCTIONATOR_PRICE_COMPARISON == nil) then
+		AUCTIONATOR_PRICE_COMPARISON = {};
+	end
+	AUCTIONATOR_PRICE_COMPARISON[targetItem] = {
+		itemName           = targetItem,
+		scanTime           = time(),
+		lowestBuyout       = lowestBuyout,
+		lowestBuyoutStack  = lowestBuyoutStack,
+		lowestBuyoutSeller = lowestBuyoutSeller or "N/A",
+		lowestBid          = lowestBid,
+		lowestBidSeller    = lowestBidSeller or "N/A",
+		totalAuctions      = totalAuctions,
+		totalQuantity      = totalQuantity,
+	};
+
+	local curName, curCount, curLink = Atr_GetSellItemInfo();
+	if (curName and curName:lower() == targetLower) then
+		if (Atr_ApplyLiveLowestBuyoutPrice) then
+			Atr_ApplyLiveLowestBuyoutPrice(curName, curLink, curCount, lowestBuyout, matchingAuctions);
+		end
+	end
+
+	return true;
+end
+
+function Atr_HandleScanItemCommand(rest)
+	if (not rest or rest == "") then
+		if (AUCTIONATOR_PRICE_COMPARISON_TARGETS and #AUCTIONATOR_PRICE_COMPARISON_TARGETS >= 2) then
+			Atr_StartTargetedScan(AUCTIONATOR_PRICE_COMPARISON_TARGETS[1], AUCTIONATOR_PRICE_COMPARISON_TARGETS[2]);
+		else
+			zc.msg_atr("Usage: /atr scanitem <Item1>;<Item2>");
+			zc.msg_atr("Example: /atr scanitem Frostweave Cloth;Infinite Dust");
+			if (Atr_ShowFullScanFrame) then Atr_ShowFullScanFrame(); end
+		end
+		return;
+	end
+
+	local item1, item2 = rest:match("^(.-);(.*)$");
+	if (item1 and item2) then
+		item1 = Atr_ExtractItemName(item1);
+		item2 = Atr_ExtractItemName(item2);
+		if (item1 ~= "" and item2 ~= "") then
+			Atr_StartTargetedScan(item1, item2);
+			return;
+		end
+	end
+
+	zc.msg_atr("Invalid format. Please separate the two item names with a semicolon (;).");
+	zc.msg_atr("Example: /atr scanitem Frostweave Cloth;Infinite Dust");
+end
+
+function Atr_UpdateTargetScanDisplay(item1, item2, res1, res2)
+	Atr_EnsureTargetScanUI();
+
+	if ((not item1 or item1 == "") and AUCTIONATOR_PRICE_COMPARISON_TARGETS) then
+		item1 = AUCTIONATOR_PRICE_COMPARISON_TARGETS[1];
+		item2 = AUCTIONATOR_PRICE_COMPARISON_TARGETS[2];
+	end
+
+	if (not res1 and item1 and AUCTIONATOR_PRICE_COMPARISON) then
+		res1 = AUCTIONATOR_PRICE_COMPARISON[item1];
+	end
+	if (not res2 and item2 and AUCTIONATOR_PRICE_COMPARISON) then
+		res2 = AUCTIONATOR_PRICE_COMPARISON[item2];
+	end
+
+	-- Card 1 Display
+	if (item1 and item1 ~= "") then
+		if (Atr_TS_Item1_Title) then Atr_TS_Item1_Title:SetText("|cff00ffff[1] " .. item1 .. "|r"); end
+		if (res1 and res1.totalAuctions and res1.totalAuctions > 0) then
+			local buyoutStr = Atr_FormatMoneyOrNone(res1.lowestBuyout);
+			local stackStr  = (res1.lowestBuyoutStack and res1.lowestBuyoutStack > 1)
+				and string.format("   |cffaaaaaa(Stack of %d: %s)|r", res1.lowestBuyoutStack, Atr_FormatMoneyOrNone(res1.lowestBuyoutTotal))
+				or "";
+			if (Atr_TS_Item1_Buyout) then Atr_TS_Item1_Buyout:SetText("|cffffff99Lowest Buyout:|r " .. buyoutStr .. stackStr); end
+
+			local bidStr = Atr_FormatMoneyOrNone(res1.lowestBid);
+			if (Atr_TS_Item1_Bid) then Atr_TS_Item1_Bid:SetText("|cffffff99Lowest Bid:|r " .. bidStr .. "   |cffaaaaaa[Seller: " .. (res1.lowestBidSeller or "Unknown") .. "]|r"); end
+
+			if (Atr_TS_Item1_Info) then
+				Atr_TS_Item1_Info:SetText(string.format("|cffffff99Seller:|r %s   |   |cffffff99Available:|r %d items (%d auctions on page 0)",
+					res1.lowestBuyoutSeller or "Unknown", res1.totalQuantity or 0, res1.totalAuctions or 0));
+			end
+		elseif (res1 and res1.timedOut) then
+			if (Atr_TS_Item1_Buyout) then Atr_TS_Item1_Buyout:SetText("|cffff5555Query timed out (>8s) on server.|r"); end
+			if (Atr_TS_Item1_Bid) then Atr_TS_Item1_Bid:SetText(""); end
+			if (Atr_TS_Item1_Info) then Atr_TS_Item1_Info:SetText(""); end
+		else
+			if (Atr_TS_Item1_Buyout) then Atr_TS_Item1_Buyout:SetText("|cff888888No active auctions found on page 0.|r"); end
+			if (Atr_TS_Item1_Bid) then Atr_TS_Item1_Bid:SetText(""); end
+			if (Atr_TS_Item1_Info) then Atr_TS_Item1_Info:SetText(""); end
+		end
+	else
+		if (Atr_TS_Item1_Title) then Atr_TS_Item1_Title:SetText("|cff888888[1] (Enter Item 1 above)|r"); end
+		if (Atr_TS_Item1_Buyout) then Atr_TS_Item1_Buyout:SetText(""); end
+		if (Atr_TS_Item1_Bid) then Atr_TS_Item1_Bid:SetText(""); end
+		if (Atr_TS_Item1_Info) then Atr_TS_Item1_Info:SetText(""); end
+	end
+
+	-- Card 2 Display
+	if (item2 and item2 ~= "") then
+		if (Atr_TS_Item2_Title) then Atr_TS_Item2_Title:SetText("|cffffaa00[2] " .. item2 .. "|r"); end
+		if (res2 and res2.totalAuctions and res2.totalAuctions > 0) then
+			local buyoutStr = Atr_FormatMoneyOrNone(res2.lowestBuyout);
+			local stackStr  = (res2.lowestBuyoutStack and res2.lowestBuyoutStack > 1)
+				and string.format("   |cffaaaaaa(Stack of %d: %s)|r", res2.lowestBuyoutStack, Atr_FormatMoneyOrNone(res2.lowestBuyoutTotal))
+				or "";
+			if (Atr_TS_Item2_Buyout) then Atr_TS_Item2_Buyout:SetText("|cffffff99Lowest Buyout:|r " .. buyoutStr .. stackStr); end
+
+			local bidStr = Atr_FormatMoneyOrNone(res2.lowestBid);
+			if (Atr_TS_Item2_Bid) then Atr_TS_Item2_Bid:SetText("|cffffff99Lowest Bid:|r " .. bidStr .. "   |cffaaaaaa[Seller: " .. (res2.lowestBidSeller or "Unknown") .. "]|r"); end
+
+			if (Atr_TS_Item2_Info) then
+				Atr_TS_Item2_Info:SetText(string.format("|cffffff99Seller:|r %s   |   |cffffff99Available:|r %d items (%d auctions on page 0)",
+					res2.lowestBuyoutSeller or "Unknown", res2.totalQuantity or 0, res2.totalAuctions or 0));
+			end
+		elseif (res2 and res2.timedOut) then
+			if (Atr_TS_Item2_Buyout) then Atr_TS_Item2_Buyout:SetText("|cffff5555Query timed out (>8s) on server.|r"); end
+			if (Atr_TS_Item2_Bid) then Atr_TS_Item2_Bid:SetText(""); end
+			if (Atr_TS_Item2_Info) then Atr_TS_Item2_Info:SetText(""); end
+		else
+			if (Atr_TS_Item2_Buyout) then Atr_TS_Item2_Buyout:SetText("|cff888888No active auctions found on page 0.|r"); end
+			if (Atr_TS_Item2_Bid) then Atr_TS_Item2_Bid:SetText(""); end
+			if (Atr_TS_Item2_Info) then Atr_TS_Item2_Info:SetText(""); end
+		end
+	else
+		if (Atr_TS_Item2_Title) then Atr_TS_Item2_Title:SetText("|cff888888[2] (Enter Item 2 above)|r"); end
+		if (Atr_TS_Item2_Buyout) then Atr_TS_Item2_Buyout:SetText(""); end
+		if (Atr_TS_Item2_Bid) then Atr_TS_Item2_Bid:SetText(""); end
+		if (Atr_TS_Item2_Info) then Atr_TS_Item2_Info:SetText(""); end
+	end
+
+	-- Summary Card Display
+	if (res1 and res2 and res1.lowestBuyout and res2.lowestBuyout and res1.lowestBuyout > 0 and res2.lowestBuyout > 0) then
+		local diff = math.abs(res1.lowestBuyout - res2.lowestBuyout);
+		local diffStr = zc.priceToMoneyString(diff);
+		if (res1.lowestBuyout < res2.lowestBuyout) then
+			local ratio = (res2.lowestBuyout / res1.lowestBuyout);
+			if (Atr_TS_Sum_Cheaper) then Atr_TS_Sum_Cheaper:SetText(string.format("• Cheaper per item: |cff00ffff%s|r by %s", item1, diffStr)); end
+			if (Atr_TS_Sum_Ratio) then Atr_TS_Sum_Ratio:SetText(string.format("• Value Ratio: 1x |cffffaa00%s|r = %.2fx |cff00ffff%s|r", item2, ratio, item1)); end
+		elseif (res2.lowestBuyout < res1.lowestBuyout) then
+			local ratio = (res1.lowestBuyout / res2.lowestBuyout);
+			if (Atr_TS_Sum_Cheaper) then Atr_TS_Sum_Cheaper:SetText(string.format("• Cheaper per item: |cffffaa00%s|r by %s", item2, diffStr)); end
+			if (Atr_TS_Sum_Ratio) then Atr_TS_Sum_Ratio:SetText(string.format("• Value Ratio: 1x |cff00ffff%s|r = %.2fx |cffffaa00%s|r", item1, ratio, item2)); end
+		else
+			if (Atr_TS_Sum_Cheaper) then Atr_TS_Sum_Cheaper:SetText("• Both items have identical lowest buyout (" .. Atr_FormatMoneyOrNone(res1.lowestBuyout) .. ")"); end
+			if (Atr_TS_Sum_Ratio) then Atr_TS_Sum_Ratio:SetText("• Value Ratio: 1:1"); end
+		end
+		local scanTime = res1.scanTime or res2.scanTime or time();
+		if (Atr_TS_Sum_Time) then Atr_TS_Sum_Time:SetText("• Last Scanned: " .. date("%A, %b %d at %I:%M:%S %p", scanTime)); end
+	else
+		if (Atr_TS_Sum_Cheaper) then Atr_TS_Sum_Cheaper:SetText("|cff888888Scan both items with active buyouts to see live comparison.|r"); end
+		if (Atr_TS_Sum_Ratio) then Atr_TS_Sum_Ratio:SetText(""); end
+		if (Atr_TS_Sum_Time) then Atr_TS_Sum_Time:SetText(""); end
+	end
+end
+
+function Atr_EnsureTargetScanUI()
+	if (Atr_TargetScan_Item1) then
+		if (AUCTIONATOR_PRICE_COMPARISON_TARGETS) then
+			if (AUCTIONATOR_PRICE_COMPARISON_TARGETS[1] and Atr_TargetScan_Item1:GetText() == "") then
+				Atr_TargetScan_Item1:SetText(AUCTIONATOR_PRICE_COMPARISON_TARGETS[1]);
+			end
+			if (AUCTIONATOR_PRICE_COMPARISON_TARGETS[2] and Atr_TargetScan_Item2 and Atr_TargetScan_Item2:GetText() == "") then
+				Atr_TargetScan_Item2:SetText(AUCTIONATOR_PRICE_COMPARISON_TARGETS[2]);
+			end
+		end
+		return;
+	end
+
+	if (not Atr_FullScanFrame) then return; end
+
+	Atr_FullScanFrame:SetSize(520, 525);
+
+	if (Atr_FullScanDBsizeLabel) then Atr_FullScanDBsizeLabel:Hide(); end
+	if (Atr_FullScanDBsize) then Atr_FullScanDBsize:Hide(); end
+	if (Atr_FullScanDBwhenLabel) then Atr_FullScanDBwhenLabel:Hide(); end
+	if (Atr_FullScanDBwhen) then Atr_FullScanDBwhen:Hide(); end
+	if (Atr_FullScanHTML) then Atr_FullScanHTML:Hide(); end
+	if (Atr_FullScanNextLabel) then Atr_FullScanNextLabel:Hide(); end
+	if (Atr_FullScanNext) then Atr_FullScanNext:Hide(); end
+
+	if (Atr_FullScanStatus) then
+		Atr_FullScanStatus:ClearAllPoints();
+		Atr_FullScanStatus:SetPoint("TOPLEFT", Atr_FullScanFrame, "TOPLEFT", 25, -34);
+		Atr_FullScanStatus:SetText("Query Status: Ready");
+	end
+
+	-- Input 1: Item 1
+	local label1 = Atr_FullScanFrame:CreateFontString("Atr_TargetScan_Label1", "ARTWORK", "GameFontNormalSmall");
+	label1:SetPoint("TOPLEFT", Atr_FullScanFrame, "TOPLEFT", 25, -56);
+	label1:SetText("Target Item 1:");
+
+	local eb1 = CreateFrame("EditBox", "Atr_TargetScan_Item1", Atr_FullScanFrame, "InputBoxTemplate");
+	eb1:SetSize(345, 22);
+	eb1:SetPoint("TOPLEFT", Atr_FullScanFrame, "TOPLEFT", 28, -74);
+	eb1:SetAutoFocus(false);
+	eb1:SetScript("OnEnterPressed", function(self)
+		local text = Atr_Trim(self:GetText());
+		self:SetText(text);
+		if (AUCTIONATOR_PRICE_COMPARISON_TARGETS) then AUCTIONATOR_PRICE_COMPARISON_TARGETS[1] = text; end
+		if (Atr_TargetScan_Item2) then
+			Atr_TargetScan_Item2:SetFocus();
+		else
+			self:ClearFocus();
+		end
+	end);
+	eb1:SetScript("OnEscapePressed", function(self) self:ClearFocus(); end);
+	eb1:SetScript("OnEditFocusLost", function(self)
+		local text = Atr_Trim(self:GetText());
+		self:SetText(text);
+		if (AUCTIONATOR_PRICE_COMPARISON_TARGETS) then AUCTIONATOR_PRICE_COMPARISON_TARGETS[1] = text; end
+	end);
+	eb1:SetScript("OnTextChanged", function(self)
+		local text = self:GetText();
+		-- Only strip bracketed name when pasting full item links, allowing normal spaces while typing!
+		if (text and text:find("|Hitem:")) then
+			local name = text:match("%[(.-)%]");
+			if (name and name ~= "") then
+				self:SetText(name);
+				text = name;
+			end
+		end
+		if (AUCTIONATOR_PRICE_COMPARISON_TARGETS == nil) then
+			AUCTIONATOR_PRICE_COMPARISON_TARGETS = {};
+		end
+		AUCTIONATOR_PRICE_COMPARISON_TARGETS[1] = text;
+	end);
+
+	-- Input 2: Item 2
+	local label2 = Atr_FullScanFrame:CreateFontString("Atr_TargetScan_Label2", "ARTWORK", "GameFontNormalSmall");
+	label2:SetPoint("TOPLEFT", Atr_FullScanFrame, "TOPLEFT", 25, -102);
+	label2:SetText("Target Item 2:");
+
+	local eb2 = CreateFrame("EditBox", "Atr_TargetScan_Item2", Atr_FullScanFrame, "InputBoxTemplate");
+	eb2:SetSize(345, 22);
+	eb2:SetPoint("TOPLEFT", Atr_FullScanFrame, "TOPLEFT", 28, -120);
+	eb2:SetAutoFocus(false);
+	eb2:SetScript("OnEnterPressed", function(self)
+		local text = Atr_Trim(self:GetText());
+		self:SetText(text);
+		if (AUCTIONATOR_PRICE_COMPARISON_TARGETS) then AUCTIONATOR_PRICE_COMPARISON_TARGETS[2] = text; end
+		self:ClearFocus();
+		Atr_FullScanStart();
+	end);
+	eb2:SetScript("OnEscapePressed", function(self) self:ClearFocus(); end);
+	eb2:SetScript("OnEditFocusLost", function(self)
+		local text = Atr_Trim(self:GetText());
+		self:SetText(text);
+		if (AUCTIONATOR_PRICE_COMPARISON_TARGETS) then AUCTIONATOR_PRICE_COMPARISON_TARGETS[2] = text; end
+	end);
+	eb2:SetScript("OnTextChanged", function(self)
+		local text = self:GetText();
+		if (text and text:find("|Hitem:")) then
+			local name = text:match("%[(.-)%]");
+			if (name and name ~= "") then
+				self:SetText(name);
+				text = name;
+			end
+		end
+		if (AUCTIONATOR_PRICE_COMPARISON_TARGETS == nil) then
+			AUCTIONATOR_PRICE_COMPARISON_TARGETS = {};
+		end
+		AUCTIONATOR_PRICE_COMPARISON_TARGETS[2] = text;
+	end);
+
+	-- Buttons
+	if (Atr_FullScanStartButton) then
+		Atr_FullScanStartButton:ClearAllPoints();
+		Atr_FullScanStartButton:SetSize(100, 24);
+		Atr_FullScanStartButton:SetPoint("TOPLEFT", Atr_FullScanFrame, "TOPLEFT", 390, -73);
+		Atr_FullScanStartButton:SetText("Start Scan");
+	end
+
+	if (Atr_FullScanDone) then
+		Atr_FullScanDone:ClearAllPoints();
+		Atr_FullScanDone:SetSize(100, 24);
+		Atr_FullScanDone:SetPoint("TOPLEFT", Atr_FullScanFrame, "TOPLEFT", 390, -119);
+		Atr_FullScanDone:SetText("Close");
+	end
+
+	-- Card 1 (Item 1 Results Display)
+	local card1 = CreateFrame("Frame", "Atr_TargetScan_Card1", Atr_FullScanFrame);
+	card1:SetSize(475, 110);
+	card1:SetPoint("TOPLEFT", Atr_FullScanFrame, "TOPLEFT", 22, -150);
+	card1:SetBackdrop({
+		bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+		tile = true, tileSize = 16, edgeSize = 14,
+		insets = { left = 3, right = 3, top = 3, bottom = 3 }
+	});
+	card1:SetBackdropColor(0, 0, 0, 0.75);
+	card1:SetBackdropBorderColor(0.2, 0.6, 0.9, 0.8);
+
+	local t1_title = card1:CreateFontString("Atr_TS_Item1_Title", "ARTWORK", "GameFontNormal");
+	t1_title:SetPoint("TOPLEFT", card1, "TOPLEFT", 12, -10);
+	t1_title:SetText("|cff00ffff[1] Target Item 1|r");
+
+	local t1_buyout = card1:CreateFontString("Atr_TS_Item1_Buyout", "ARTWORK", "GameFontHighlight");
+	t1_buyout:SetPoint("TOPLEFT", card1, "TOPLEFT", 12, -34);
+	t1_buyout:SetText("|cffffff99Lowest Buyout:|r -");
+
+	local t1_bid = card1:CreateFontString("Atr_TS_Item1_Bid", "ARTWORK", "GameFontHighlight");
+	t1_bid:SetPoint("TOPLEFT", card1, "TOPLEFT", 12, -56);
+	t1_bid:SetText("|cffffff99Lowest Bid:|r -");
+
+	local t1_info = card1:CreateFontString("Atr_TS_Item1_Info", "ARTWORK", "GameFontHighlightSmall");
+	t1_info:SetPoint("TOPLEFT", card1, "TOPLEFT", 12, -78);
+	t1_info:SetText("|cffffff99Seller:|r -   |   |cffffff99Available:|r -");
+
+	-- Card 2 (Item 2 Results Display)
+	local card2 = CreateFrame("Frame", "Atr_TargetScan_Card2", Atr_FullScanFrame);
+	card2:SetSize(475, 110);
+	card2:SetPoint("TOPLEFT", Atr_FullScanFrame, "TOPLEFT", 22, -268);
+	card2:SetBackdrop({
+		bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+		tile = true, tileSize = 16, edgeSize = 14,
+		insets = { left = 3, right = 3, top = 3, bottom = 3 }
+	});
+	card2:SetBackdropColor(0, 0, 0, 0.75);
+	card2:SetBackdropBorderColor(0.9, 0.6, 0.2, 0.8);
+
+	local t2_title = card2:CreateFontString("Atr_TS_Item2_Title", "ARTWORK", "GameFontNormal");
+	t2_title:SetPoint("TOPLEFT", card2, "TOPLEFT", 12, -10);
+	t2_title:SetText("|cffffaa00[2] Target Item 2|r");
+
+	local t2_buyout = card2:CreateFontString("Atr_TS_Item2_Buyout", "ARTWORK", "GameFontHighlight");
+	t2_buyout:SetPoint("TOPLEFT", card2, "TOPLEFT", 12, -34);
+	t2_buyout:SetText("|cffffff99Lowest Buyout:|r -");
+
+	local t2_bid = card2:CreateFontString("Atr_TS_Item2_Bid", "ARTWORK", "GameFontHighlight");
+	t2_bid:SetPoint("TOPLEFT", card2, "TOPLEFT", 12, -56);
+	t2_bid:SetText("|cffffff99Lowest Bid:|r -");
+
+	local t2_info = card2:CreateFontString("Atr_TS_Item2_Info", "ARTWORK", "GameFontHighlightSmall");
+	t2_info:SetPoint("TOPLEFT", card2, "TOPLEFT", 12, -78);
+	t2_info:SetText("|cffffff99Seller:|r -   |   |cffffff99Available:|r -");
+
+	-- Card 3 (Comparison Summary Display)
+	local card3 = CreateFrame("Frame", "Atr_TargetScan_CardSummary", Atr_FullScanFrame);
+	card3:SetSize(475, 115);
+	card3:SetPoint("TOPLEFT", Atr_FullScanFrame, "TOPLEFT", 22, -386);
+	card3:SetBackdrop({
+		bgFile = "Interface\\Tooltips\\UI-Tooltip-Background",
+		edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border",
+		tile = true, tileSize = 16, edgeSize = 14,
+		insets = { left = 3, right = 3, top = 3, bottom = 3 }
+	});
+	card3:SetBackdropColor(0, 0, 0, 0.75);
+	card3:SetBackdropBorderColor(0.2, 0.9, 0.4, 0.8);
+
+	local sum_title = card3:CreateFontString("Atr_TS_Sum_Title", "ARTWORK", "GameFontNormal");
+	sum_title:SetPoint("TOPLEFT", card3, "TOPLEFT", 12, -10);
+	sum_title:SetText("|cff00ff00Price Comparison Summary|r");
+
+	local sum_cheaper = card3:CreateFontString("Atr_TS_Sum_Cheaper", "ARTWORK", "GameFontHighlight");
+	sum_cheaper:SetPoint("TOPLEFT", card3, "TOPLEFT", 12, -34);
+	sum_cheaper:SetText("|cff888888Scan both items with active buyouts to see live comparison.|r");
+
+	local sum_ratio = card3:CreateFontString("Atr_TS_Sum_Ratio", "ARTWORK", "GameFontHighlight");
+	sum_ratio:SetPoint("TOPLEFT", card3, "TOPLEFT", 12, -56);
+	sum_ratio:SetText("");
+
+	local sum_time = card3:CreateFontString("Atr_TS_Sum_Time", "ARTWORK", "GameFontDisableSmall");
+	sum_time:SetPoint("TOPLEFT", card3, "TOPLEFT", 12, -80);
+	sum_time:SetText("");
+
+	if (AUCTIONATOR_PRICE_COMPARISON_TARGETS) then
+		if (AUCTIONATOR_PRICE_COMPARISON_TARGETS[1]) then eb1:SetText(AUCTIONATOR_PRICE_COMPARISON_TARGETS[1]); end
+		if (AUCTIONATOR_PRICE_COMPARISON_TARGETS[2]) then eb2:SetText(AUCTIONATOR_PRICE_COMPARISON_TARGETS[2]); end
+	end
+
+	if (ElvUI) then
+		local E = ElvUI[1];
+		local S = E and E:GetModule("Skins");
+		if (S and S.HandleEditBox) then
+			if (not eb1.isSkinned) then S:HandleEditBox(eb1); eb1:SetTextInsets(2, 2, -1, 1); end
+			if (not eb2.isSkinned) then S:HandleEditBox(eb2); eb2:SetTextInsets(2, 2, -1, 1); end
+		end
+		if (card1 and not card1.isSkinned) then card1:StripTextures(); card1:SetTemplate("Default"); card1.isSkinned = true; end
+		if (card2 and not card2.isSkinned) then card2:StripTextures(); card2:SetTemplate("Default"); card2.isSkinned = true; end
+		if (card3 and not card3.isSkinned) then card3:StripTextures(); card3:SetTemplate("Default"); card3.isSkinned = true; end
+	end
+end
+
+function Atr_FullScanStart()
+	Atr_EnsureTargetScanUI();
+
+	local item1 = Atr_Trim(Atr_TargetScan_Item1 and Atr_TargetScan_Item1:GetText() or "");
+	local item2 = Atr_Trim(Atr_TargetScan_Item2 and Atr_TargetScan_Item2:GetText() or "");
+
+	if (item1 == "" or item2 == "") then
+		if (AUCTIONATOR_PRICE_COMPARISON_TARGETS and #AUCTIONATOR_PRICE_COMPARISON_TARGETS >= 2) then
+			item1 = Atr_Trim(AUCTIONATOR_PRICE_COMPARISON_TARGETS[1] or "");
+			item2 = Atr_Trim(AUCTIONATOR_PRICE_COMPARISON_TARGETS[2] or "");
+		end
+	end
+
+	if (item1 == "" or item2 == "") then
+		if (Atr_FullScanStatus) then
+			Atr_FullScanStatus:SetText("|cffff5555Enter 2 items to compare first!|r");
+		end
+		zc.msg_atr("Enter two item names to compare (or run '/atr scanitem <Item1>;<Item2>').");
+		return;
+	end
+
+	Atr_StartTargetedScan(item1, item2);
 end
 
 -----------------------------------------
 
-function Atr_CalcNewDBprice (_name, prices)
-
+function Atr_CalcNewDBprice (name, prices)
+		
 	if (prices[1] ~= BIGNUM) then
 		return prices[1];
 	end
 
 	return 0;
-
+	
 end
 
 -----------------------------------------
 
 function Atr_AddToLowPrices (lowprices, itemPrice)
-
+	
 	if (itemPrice > 0) then
 		if (itemPrice < lowprices[1]) then
 			if (lowprices[1] < lowprices[2]) then
@@ -1097,13 +2039,13 @@ function Atr_FullScanMoreDetails ()
 	zc.msg_atr ("|cff1eff00   "..ZT("Uncommon items")..": |r",	gScanDetails.numEachQual[3]);
 	zc.msg_atr ("|cffffffff   "..ZT("Common items")..": |r",		gScanDetails.numEachQual[2]);
 	zc.msg_atr ("|cff9d9d9d   "..ZT("Poor items")..": |r",		gScanDetails.numEachQual[1]);
-
-
+	
+	
 	if (gScanDetails.numRemoved[4] > 0) then		zc.msg_atr (ZT("Rare items").." "..ZT("removed from database")..": |cffffffff",		gScanDetails.numRemoved[4]);		end
 	if (gScanDetails.numRemoved[3] > 0) then		zc.msg_atr (ZT("Uncommon items").." "..ZT("removed from database")..": |cffffffff",	gScanDetails.numRemoved[3]);		end
 	if (gScanDetails.numRemoved[2] > 0) then		zc.msg_atr (ZT("Common items").." "..ZT("removed from database")..": |cffffffff",	gScanDetails.numRemoved[2]);		end
 	if (gScanDetails.numRemoved[1] > 0) then		zc.msg_atr (ZT("Poor items").." "..ZT("removed from database")..": |cffffffff",		gScanDetails.numRemoved[1]);		end
-
+	
 	zc.msg_atr (ZT("Items added to database")..": |cffffffff", gScanDetails.gNumAdded);
 	zc.msg_atr (ZT("Items updated in database")..": |cffffffff", gScanDetails.gNumUpdated);
 	zc.msg_atr (ZT("Items ignored")..": |cffffffff", gScanDetails.totalItems - (gScanDetails.gNumAdded + gScanDetails.gNumUpdated));
@@ -1117,36 +2059,37 @@ function Atr_FullScanAnalyze()
 	gAtr_FullScanState = ATR_FS_ANALYZING;
 
 	Atr_FullScanStatus:SetText (ZT("Processing"));
-
+	
 	local numBatchAuctions, totalAuctions = GetNumAuctionItems("list");
 
 	zc.md ("FULL SCAN:"..numBatchAuctions.." out of  "..totalAuctions)
 
 	local lowprices = {};
-
+	local x;
+	
 	local qualities = {};
-
+	
 	if (numBatchAuctions > 0) then
 
 		for x = 1, numBatchAuctions do
 
-			local name, _, count, quality, _, _, _, _, buyoutPrice = GetAuctionItemInfo("list", x);
-
+			local name, texture, count, quality, canUse, level, minBid, minIncrement, buyoutPrice = GetAuctionItemInfo("list", x);
+			
 			if (name ~= nil and buyoutPrice ~= nil) then
-
+            
                 if gAtr_MeanDB[name] == nil then
                     gAtr_MeanDB[name] = {};
                 end
-
+            	
                 qualities[name] = quality;
-
+			
 				local itemPrice = math.floor (buyoutPrice / count);
-
+			
 				if (itemPrice > 0) then
 					if (not lowprices[name]) then
 						lowprices[name] = {BIGNUM,BIGNUM,BIGNUM};		-- one extra for later
 					end
-
+					
 					Atr_AddToLowPrices (lowprices[name], itemPrice);
 				end
 			end
@@ -1160,24 +2103,24 @@ function Atr_FullScanAnalyze()
 	local numEachQual = {0, 0, 0, 0, 0, 0, 0, 0, 0};
 	local totalItems = 0;
 	local numRemoved = { 0, 0, 0, 0, 0, 0, 0, 0 };
-
+	
 	for name,prices in pairs (lowprices) do
-
+		
 		local newprice = Atr_CalcNewDBprice (name, prices);
-
+		
 		if (newprice > 0) then
-
+		
 			local qx = qualities[name] + 1;
-
+			
 			numEachQual[qx]	= numEachQual[qx] + 1;
 			totalItems		= totalItems + 1;
-
+			
 			if (qx < AUCTIONATOR_SCAN_MINLEVEL and gAtr_ScanDB[name]) then
 				numRemoved[qx] = numRemoved[qx] + 1;
 				gAtr_ScanDB[name] = nil;
 				zc.md ("removed: |cffbbbbbb", name, "   ("..qx..")");
 			end
-
+			
 			if (qx >= AUCTIONATOR_SCAN_MINLEVEL) then
 
 				if (gAtr_ScanDB[name] == nil) then
@@ -1196,7 +2139,7 @@ function Atr_FullScanAnalyze()
 			end
 		end
 	end
-
+    
     for name in pairs(gAtr_MeanDB) do
         table.sort(gAtr_MeanDB[name])
     end
@@ -1214,10 +2157,10 @@ function Atr_FullScanAnalyze()
 		for x = 1, numBatchAuctions do
 			Atr_CheckForBargain (x);
 		end
-
+		
 		Atr_PrintBargains();
 	end
-
+	
 	gAtr_FullScanState = ATR_FS_CLEANING_UP;
 
 	Atr_FullScanMoreDetails();
@@ -1227,25 +2170,25 @@ function Atr_FullScanAnalyze()
 	else
 		Atr_FullScanStatus:SetText (ZT("Cleaning up"));
 	end
-
+	
 	Atr_FullScanDone:Enable();
 	-- Keep the stop reason visible; only clear status if not timed out
 	if (not gAtr_FullScanTimedOut) then
 		Atr_FullScanStatus:SetText ("");
 	end
-
+	
 	Atr_FSR_scanned_count:SetText	(numBatchAuctions);
 	Atr_FSR_added_count:SetText		(gNumAdded);
 	Atr_FSR_updated_count:SetText	(gNumUpdated);
 	Atr_FSR_ignored_count:SetText	(totalItems - (gNumAdded + gNumUpdated));
-
+	
 	Atr_FullScanHTML:Hide();
 	Atr_FullScanResults:Show();
-
+	
 	Atr_FullScanResults:SetBackdropColor (0.3, 0.3, 0.4);
-
+	
 	AUCTIONATOR_LAST_SCAN_TIME = time();
-
+	
 	Atr_UpdateFullScanFrame ();
 
 	-- Ensure Auctionator Buy search controls are enabled after a full scan completes
@@ -1253,12 +2196,13 @@ function Atr_FullScanAnalyze()
 	if (Atr_Adv_Search_Button) then Atr_Adv_Search_Button:Enable(); end
 
 	-- If the Buy pane is active, refresh its UI so the list and buttons reflect current state
-	if (Atr_IsTabSelected and (Atr_IsTabSelected(BUY_TAB) or (gCurrentPane == gShopPane))) then
+	if (Atr_IsModeBuy and Atr_IsModeBuy()) then
 		if (Atr_Shop_UpdateUI) then Atr_Shop_UpdateUI(); end
 	end
 
 	Atr_ClearBrowseListings();
-
+	
+	lowprices = {};
 	collectgarbage ("collect");
 end
 
@@ -1266,68 +2210,33 @@ end
 
 function Atr_ShowFullScanFrame()
 
-	Atr_FullScanHTML:Show();
-	Atr_FullScanResults:Hide();
+	Atr_EnsureTargetScanUI();
 
 	Atr_FullScanFrame:Show();
 	Atr_FullScanFrame:SetBackdropColor(0,0,0,100);
 
 	Atr_UpdateFullScanFrame();
-	Atr_FullScanStatus:SetText ("");
+	if (Atr_FullScanStatus and not (gAtr_TargetScan and gAtr_TargetScan.active)) then
+		Atr_FullScanStatus:SetText("");
+	end
 
-	local expText = "<html><body>"
-					.."<p>"
-					..ZT("Scanning is entirely optional.")
-					.."<br/><br/>"
-					..ZT("SCAN_EXPLANATION")
-					.."</p>"
-					.."</body></html>"
-					;
-
-
-
-	Atr_FullScanHTML:SetText (expText);
-	Atr_FullScanHTML:SetSpacing (3);
 end
 
 -----------------------------------------
 
 function Atr_UpdateFullScanFrame()
 
-	Atr_FullScanDBsize:SetText (Atr_GetDBsize());
+	Atr_EnsureTargetScanUI();
 
-	if (AUCTIONATOR_LAST_SCAN_TIME) then
-		Atr_FullScanDBwhen:SetText (date ("%A, %B %d at %I:%M %p", AUCTIONATOR_LAST_SCAN_TIME));
-	else
-		Atr_FullScanDBwhen:SetText (ZT("Never"));
-	end
+	local canQuery = CanSendAuctionQuery();
 
-	local _, canQueryAll = CanSendAuctionQuery();
-
-	if (canQueryAll) then
-		Atr_FullScanStatus:SetText ("");
-		Atr_FullScanStartButton:Enable();
-		Atr_FullScanNext:SetText(ZT("Now"));
-	else
-		Atr_FullScanStartButton:Disable();
-
-		if (AUCTIONATOR_LAST_SCAN_TIME) then
-			local when = 15*60 - (time() - AUCTIONATOR_LAST_SCAN_TIME);
-
-			when = math.floor (when/60);
-
-			if (when == 0) then
-				Atr_FullScanNext:SetText (ZT("in less than a minute"));
-			elseif (when == 1) then
-				Atr_FullScanNext:SetText (ZT("in about one minute"));
-			elseif (when > 0) then
-				Atr_FullScanNext:SetText (string.format (ZT("in about %d minutes"), when));
-			else
-				Atr_FullScanNext:SetText (ZT("unknown"));
-			end
-		else
-			Atr_FullScanNext:SetText (ZT("unknown"));
+	if (canQuery) then
+		if (Atr_FullScanNext) then Atr_FullScanNext:SetText(ZT("Now") .. " (Normal Query)"); end
+		if (Atr_FullScanStartButton and not (gAtr_TargetScan and gAtr_TargetScan.active)) then
+			Atr_FullScanStartButton:Enable();
 		end
+	else
+		if (Atr_FullScanNext) then Atr_FullScanNext:SetText("Query Cooldown (~1s)"); end
 	end
 end
 
@@ -1345,39 +2254,6 @@ end
 
 function Atr_FullScanFrameIdle()
 
-    if (gAtr_FullScanState == ATR_FS_STARTED) then
-
-        local btext = Atr_FullScanStatus:GetText ();
-
-        if (btext) then
-            gAtr_FullScanDur = time()- gAtr_FullScanStart;
-            Atr_FullScanStatus:SetText (string.format ("Scanning (%s)", Atr_FullScan_GetDurString()));
-        end
-
-        -- Hard stop after 20 seconds to avoid hanging on unresponsive servers
-        if (not gAtr_FullScanTimedOut and (time() - gAtr_FullScanStart) > 20) then
-            gAtr_FullScanTimedOut = true;
-            gAtr_FullScanStopReason = "Stopped after 20s: server did not return all auctions";
-            -- Analyze whatever we have and proceed to cleanup/results
-            Atr_FullScanAnalyze();
-            return;
-        end
-    end
-
-
-    if (gAtr_FullScanState == ATR_FS_CLEANING_UP) then
-
-        Atr_FullScanStatus:SetText ("Cleaning up");
-
-        if (GetNumAuctionItems("list") < 100) then
-            if (gAtr_FullScanTimedOut and gAtr_FullScanStopReason) then
-                Atr_FullScanStatus:SetText (gAtr_FullScanStopReason .. " — " .. string.format ("Scan complete (%s)", Atr_FullScan_GetDurString()));
-            else
-                Atr_FullScanStatus:SetText (string.format ("Scan complete (%s)", Atr_FullScan_GetDurString()));
-            end
-            PlaySound("AuctionWindowClose");
-            gAtr_FullScanState = ATR_FS_NULL;
-        end
-    end
+    -- Superseded by Atr_TargetedScan_OnUpdate
 
 end
