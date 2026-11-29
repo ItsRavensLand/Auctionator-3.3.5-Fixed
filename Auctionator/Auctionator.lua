@@ -974,12 +974,21 @@ function Atr_AuctionFrameTab_OnClick (self, index, down)
 
 		PanelTemplates_SetTab(AuctionFrame, index);
 
-		AuctionFrameTopLeft:SetTexture	("Interface\\AddOns\\Auctionator\\Images\\Atr_topleft");
-		AuctionFrameBotLeft:SetTexture	("Interface\\AddOns\\Auctionator\\Images\\Atr_botleft");
-		AuctionFrameTop:SetTexture		("Interface\\AddOns\\Auctionator\\Images\\Atr_top");
-		AuctionFrameTopRight:SetTexture	("Interface\\AddOns\\Auctionator\\Images\\Atr_topright");
-		AuctionFrameBot:SetTexture		("Interface\\AddOns\\Auctionator\\Images\\Atr_bot");
-		AuctionFrameBotRight:SetTexture	("Interface\\AddOns\\Auctionator\\Images\\Atr_botright");
+		if not ElvUI then
+			AuctionFrameTopLeft:SetTexture	("Interface\\AddOns\\Auctionator\\Images\\Atr_topleft");
+			AuctionFrameBotLeft:SetTexture	("Interface\\AddOns\\Auctionator\\Images\\Atr_botleft");
+			AuctionFrameTop:SetTexture		("Interface\\AddOns\\Auctionator\\Images\\Atr_top");
+			AuctionFrameTopRight:SetTexture	("Interface\\AddOns\\Auctionator\\Images\\Atr_topright");
+			AuctionFrameBot:SetTexture		("Interface\\AddOns\\Auctionator\\Images\\Atr_bot");
+			AuctionFrameBotRight:SetTexture	("Interface\\AddOns\\Auctionator\\Images\\Atr_botright");
+		else
+			AuctionFrameTopLeft:SetTexture(nil);
+			AuctionFrameBotLeft:SetTexture(nil);
+			AuctionFrameTop:SetTexture(nil);
+			AuctionFrameTopRight:SetTexture(nil);
+			AuctionFrameBot:SetTexture(nil);
+			AuctionFrameBotRight:SetTexture(nil);
+		end
 
 		if (index == Atr_FindTabIndex(SELL_TAB))	then gCurrentPane = gSellPane; end;
 		if (index == Atr_FindTabIndex(BUY_TAB))		then gCurrentPane = gShopPane; end;
@@ -1078,6 +1087,9 @@ function Atr_AuctionFrameTab_OnClick (self, index, down)
 		Atr_HideElems (recommendElements);
 
 		_G["Atr_Main_Panel"]:Show();
+		if Atr_ApplyLibElvBridgeSkins then
+			Atr_ApplyLibElvBridgeSkins();
+		end
 
 		gCurrentPane.UINeedsUpdate = true;
 
@@ -5164,7 +5176,8 @@ function Atr_Mask_OnHide(self)
 		end
 end
 
-local Atr_ApplyLibElvBridgeSkins
+-- forward declaration
+function Atr_ApplyLibElvBridgeSkins() end
 
 local Atr_OnAuctionFrameShown = function()
 	Atr_Mask_Reanchor()
