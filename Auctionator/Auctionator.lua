@@ -1009,13 +1009,23 @@ function Atr_Init()
 
 	if (Atr_InitOptionsPanels and not Atr_InitOptionsPanelsHooked) then
 		hooksecurefunc("Atr_InitOptionsPanels", function()
-			if (Atr_SkinOptionsForElvUI) then Atr_SkinOptionsForElvUI(); end
+			if (Atr_SkinOptionsForElvUI) then 	if (Atr_Batch_SwapButton and S.HandleButton) then
+		if (Atr_Batch_SwapButton.Height) then Atr_Batch_SwapButton:Height(18); end
+		if (Atr_Batch_SwapButton.Width) then Atr_Batch_SwapButton:Width(48); end
+	end
+
+	Atr_SkinOptionsForElvUI(); end
 		end);
 		Atr_InitOptionsPanelsHooked = true;
 	end
 	if (Atr_SetupStackingFrame and not Atr_SetupStackingFrameHooked) then
 		hooksecurefunc("Atr_SetupStackingFrame", function()
-			if (Atr_SkinOptionsForElvUI) then Atr_SkinOptionsForElvUI(); end
+			if (Atr_SkinOptionsForElvUI) then 	if (Atr_Batch_SwapButton and S.HandleButton) then
+		if (Atr_Batch_SwapButton.Height) then Atr_Batch_SwapButton:Height(18); end
+		if (Atr_Batch_SwapButton.Width) then Atr_Batch_SwapButton:Width(48); end
+	end
+
+	Atr_SkinOptionsForElvUI(); end
 		end);
 		Atr_SetupStackingFrameHooked = true;
 	end
@@ -2415,7 +2425,8 @@ function Atr_SkinForElvUI()
 		"Atr_Adv_Search_CancelBut", "Atr_Adv_Search_OKBut", "Atr_Buy_Confirm_OKBut",
 		"Atr_Buy_Confirm_CancelBut", "Atr_CheckActives_Yes_Button",
 		"Atr_CheckActives_No_Button", "Atr_Error_OK_Button",
-		"Atr_CancelUndercut_No_Button", "Atr_CancelUndercut_Yes_Button"
+		"Atr_CancelUndercut_No_Button", "Atr_CancelUndercut_Yes_Button",
+		"Atr_Batch_SwapButton"
 	};
 	if (S.HandleButton) then
 		for _, name in ipairs(buttons) do
@@ -2704,6 +2715,11 @@ function Atr_SkinForElvUI()
 				dlg._atr_centeredHooked = true;
 			end
 		end
+	end
+
+		if (Atr_Batch_SwapButton and S.HandleButton) then
+		if (Atr_Batch_SwapButton.Height) then Atr_Batch_SwapButton:Height(18); end
+		if (Atr_Batch_SwapButton.Width) then Atr_Batch_SwapButton:Width(48); end
 	end
 
 	Atr_SkinOptionsForElvUI();
@@ -3653,6 +3669,49 @@ function Atr_NumAuctionsChangedFunc (x)
 	gSellPane.UINeedsUpdate = true;
 end
 
+-----------------------------------------
+
+function Atr_Batch_Swap_OnClick ()
+
+	local num = Atr_Batch_NumAuctions:GetNumber();
+	local stack = Atr_Batch_Stacksize:GetNumber();
+
+	if (num == 0 and stack == 0) then return; end
+	if (num == 0) then num = 1; end
+	if (stack == 0) then stack = 1; end
+
+	local newNum = stack;
+	local newStack = num;
+
+	local fullStack = (gCurrentPane and gCurrentPane.fullStackSize) or 0;
+	local totalItems = (gCurrentPane and gCurrentPane.totalItems) or 0;
+
+	-- If newStack exceeds the item's maximum stack size, cap to fullStack
+	-- and adjust newNum accordingly so the total items sold remains valid
+	if (fullStack > 0 and newStack > fullStack) then
+		local totalToSell = num * stack;
+		newStack = fullStack;
+		if (newStack > 0) then
+			newNum = math.floor(totalToSell / newStack);
+			if (newNum < 1) then newNum = 1; end
+		end
+	end
+
+	-- Ensure we do not exceed total items available in bags
+	if (totalItems > 0 and newStack > 0 and (newNum * newStack) > totalItems) then
+		newNum = math.floor(totalItems / newStack);
+		if (newNum < 1) then newNum = 1; end
+	end
+
+	Atr_Batch_NumAuctions:SetText(newNum);
+	Atr_SetStackSize(newStack);
+
+	Atr_StackSizeChangedFunc();
+	Atr_NumAuctionsChangedFunc();
+
+end
+
+
 
 -----------------------------------------
 
@@ -4577,6 +4636,10 @@ function Atr_UpdateUI_SellPane (needsUpdate)
 	local numToSell = Atr_Batch_NumAuctions:GetNumber() * Atr_Batch_Stacksize:GetNumber();
 
 	zc.EnableDisable (Atr_CreateAuctionButton,	pricesOK and (numToSell <= gCurrentPane.totalItems));
+
+	if (Atr_Batch_SwapButton) then
+		zc.EnableDisable (Atr_Batch_SwapButton, auctionItemName ~= nil and gCurrentPane.totalItems and gCurrentPane.totalItems > 0);
+	end
 	
 end
 

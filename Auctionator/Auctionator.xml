@@ -688,6 +688,33 @@
 							<OnTabPressed>		Atr_Batch_NumAuctions:SetFocus()	</OnTabPressed>
 						</Scripts>
 					</EditBox>
+
+					<Button name="Atr_Batch_SwapButton" inherits="UIPanelButtonTemplate" text="Swap">
+						<Size><AbsDimension x="48" y="18"/></Size>
+						<Anchors>
+							<Anchor point="TOP" relativeTo="Atr_Batch_Stacksize_Text" relativePoint="BOTTOM">
+								<Offset><AbsDimension x="0" y="-1"/></Offset>
+							</Anchor>
+						</Anchors>
+						<Scripts>
+							<OnClick>
+								Atr_Batch_Swap_OnClick();
+							</OnClick>
+							<OnEnter>
+								GameTooltip:SetOwner(self, "ANCHOR_RIGHT");
+								GameTooltip:SetText(ZT("Switch"), 1.0, 1.0, 1.0);
+								GameTooltip:AddLine(ZT("Swap number of auctions and stack size."), 0.8, 0.8, 0.8, 1);
+								GameTooltip:Show();
+							</OnEnter>
+							<OnLeave>
+								GameTooltip:Hide();
+							</OnLeave>
+						</Scripts>
+						<NormalFont style="GameFontNormalSmall"/>
+						<HighlightFont style="GameFontHighlightSmall"/>
+						<DisabledFont style="GameFontDisableSmall"/>
+					</Button>
+
 					
 					<Button name="Atr_CreateAuctionButton" inherits="UIPanelButtonTemplate"  text="Create Auction" disabled="true">
 						<Size><AbsDimension x="185" y="30"/>	</Size>
