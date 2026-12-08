@@ -683,6 +683,26 @@ local function Atr_SlashCmdFunction(msg)
 		
 		zc.msg_atr ("memory usage: "..Atr_GetAuctionatorMemString());
 
+	elseif (cmd == "fastscan" or cmd == "fscan" or cmd == "fullscan") then
+		if (Atr_FastScan_Start) then
+			Atr_FastScan_Start(false);
+		end
+
+	elseif (cmd == "pagescan" or cmd == "pscan") then
+		if (Atr_FastScan_Start) then
+			Atr_FastScan_Start(true);
+		end
+
+	elseif (cmd == "stopscan") then
+		if (Atr_FastScan_Stop) then
+			Atr_FastScan_Stop("Stopped by user.");
+		end
+
+	elseif (cmd == "stats" or cmd == "faststats") then
+		if (Atr_FastScan_PrintStats) then
+			Atr_FastScan_PrintStats();
+		end
+
 	elseif (cmd == "scanitem" or cmd == "compare" or cmd == "scan") then
 		local rest = msg:match("^%s*%S+%s*(.*)$") or "";
 		if (Atr_HandleScanItemCommand) then
@@ -739,6 +759,12 @@ function Atr_InitScanDB()
 
 	gAtr_ScanDB = AUCTIONATOR_PRICE_DATABASE[realm_Faction];
     gAtr_MeanDB = AUCTIONATOR_MEAN_PRICE_DATABASE[realm_Faction];
+
+	local fastKey = "__fast_" .. realm_Faction;
+	if (AUCTIONATOR_PRICE_DATABASE[fastKey] == nil) then
+		AUCTIONATOR_PRICE_DATABASE[fastKey] = {};
+	end
+	gAtr_FastDB = AUCTIONATOR_PRICE_DATABASE[fastKey];
 
 end
 

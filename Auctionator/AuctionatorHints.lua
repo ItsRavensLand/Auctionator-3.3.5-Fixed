@@ -258,6 +258,10 @@ function Atr_GetAuctionPrice (item)  -- itemName or itemID
 	local itemName;
 	
 	if (type (item) == "number") then
+		if (Atr_FastDB_Unpack) then
+			local fastMin = Atr_FastDB_Unpack(item);
+			if (fastMin) then return fastMin; end
+		end
 		itemName = GetItemInfo (item);
 	else
 		itemName = item;
@@ -845,14 +849,33 @@ local function ShowTipWithPricing (tip, link, num)
 	itemID = tonumber(itemID);
 	
 	local vendorPrice	= 0;
-	local auctionPrice	= 0;
-    local auctionMedianPrice = 0;
+	local auctionPrice	= nil;
+	local auctionMedianPrice = nil;
+	local auctionAgeStr	= "";
 	local dePrice		= nil;
-	
-	if (AUCTIONATOR_V_TIPS == 1) then vendorPrice	= itemVendorPrice; end;
-	if (AUCTIONATOR_A_TIPS == 1) then auctionPrice	= Atr_GetAuctionPrice (itemName); end;
-    if (AUCTIONATOR_A_TIPS == 1) then auctionMedianPrice = Atr_GetMeanPrice (itemName); end;
-	if (AUCTIONATOR_D_TIPS == 1) then dePrice		= Atr_CalcDisenchantPrice (itemType, itemRarity, itemLevel); end;
+
+	if (AUCTIONATOR_V_TIPS == 1) then vendorPrice = itemVendorPrice; end;
+	if (AUCTIONATOR_A_TIPS == 1) then
+		local fastMin, fastAvg, _, fastTs;
+		if (Atr_FastDB_Unpack and itemID) then
+			fastMin, fastAvg, _, fastTs = Atr_FastDB_Unpack(itemID);
+		end
+		auctionPrice = fastMin or Atr_GetAuctionPrice(itemName);
+		auctionMedianPrice = fastAvg or Atr_GetMeanPrice(itemName);
+		if (fastTs and fastTs > 0) then
+			local age = time() - fastTs;
+			if (age < 60) then
+				auctionAgeStr = " |cff888888(now)|r";
+			elseif (age < 3600) then
+				auctionAgeStr = string.format(" |cff888888(%dm)|r", math.floor(age / 60));
+			elseif (age < 86400) then
+				auctionAgeStr = string.format(" |cff888888(%dh)|r", math.floor(age / 3600));
+			else
+				auctionAgeStr = string.format(" |cff888888(%dd)|r", math.floor(age / 86400));
+			end
+		end
+	end
+	if (AUCTIONATOR_D_TIPS == 1) then dePrice = Atr_CalcDisenchantPrice (itemType, itemRarity, itemLevel); end;
     
 	local xstring = "";
 	local showStackPrices = IsShiftKeyDown();
@@ -893,12 +916,12 @@ local function ShowTipWithPricing (tip, link, num)
 		elseif (isQuest) then
 			tip:AddDoubleLine (ZT("Auction")..xstring, "|cFFFFFFFF"..ZT("Quest Item").."  ");			
 		elseif (auctionPrice ~= nil) then
-			tip:AddDoubleLine (ZT("Auction")..xstring, "|cFFFFFFFF"..zc.priceToMoneyString (auctionPrice));
+			tip:AddDoubleLine (ZT("Auction")..xstring..auctionAgeStr, "|cFFFFFFFF"..zc.priceToMoneyString (auctionPrice));
 		else
 			tip:AddDoubleLine (ZT("Auction")..xstring, "|cFFFFFFFF"..ZT("unknown").."  ");
 		end
-        if (auctionMedianPrice ~= nil) then
-            tip:AddDoubleLine (ZT("Auction median")..xstring, "|cFFFFFFFF"..zc.priceToMoneyString (auctionMedianPrice));
+        if (auctionMedianPrice ~= nil and auctionMedianPrice > 0) then
+            tip:AddDoubleLine ("Auction Avg"..xstring, "|cFFCCCCCC"..zc.priceToMoneyString (auctionMedianPrice));
         end
 	end
 	

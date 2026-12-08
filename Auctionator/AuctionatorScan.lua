@@ -2257,3 +2257,374 @@ function Atr_FullScanFrameIdle()
     -- Superseded by Atr_TargetedScan_OnUpdate
 
 end
+
+-- =========================================================================
+-- Auctionator FastDB: Ultra-Low-Memory Packed DB + Time-Sliced Coroutine Scan
+-- WotLK 3.3.5a (Lua 5.1) - Target: < 10 MB RAM, 0 FPS freeze, O(1) tooltips
+-- =========================================================================
+
+local FAST_FRAME_BUDGET_MS = 4.0
+local floor = math.floor
+local format = string.format
+local strmatch = string.match
+local tonumber = tonumber
+
+local fastState = {
+	mode = "IDLE",       -- "IDLE", "WAIT_GETALL", "PROC_GETALL", "PAGE_SCAN"
+	co = nil,
+	startTime = 0,
+	page = 0,
+	totalPages = 0,
+	waitingPage = false,
+	pageTimeout = 0,
+	totalAuctions = 0,
+	totalItems = 0,
+	batchMin = nil,
+	batchPrices = nil,
+	batchName = nil,
+}
+
+local function FastEnsureDB()
+	if (not gAtr_FastDB) then
+		Atr_InitScanDB()
+	end
+	return gAtr_FastDB
+end
+
+function Atr_FastDB_Unpack(itemID)
+	local db = gAtr_FastDB
+	if (not db or not itemID) then return nil end
+	local packed = db[itemID]
+	if (not packed) then return nil end
+	local minP, avgP, seen, ts = strmatch(packed, "^(%d+):(%d+):(%d+):(%d+)$")
+	if (not minP) then return nil end
+	return tonumber(minP), tonumber(avgP), tonumber(seen), tonumber(ts)
+end
+
+local function FastCommitItem(db, itemID, minP, prices, itemName, nowTs)
+	if (not minP or minP <= 0) then return end
+
+	-- Outlier-filtered scan average (drops troll listings > 3x min buyout)
+	local scanAvg = minP
+	if (prices and #prices > 1) then
+		local cap = minP * 3
+		local sum = 0
+		local cnt = 0
+		for j = 1, #prices do
+			local p = prices[j]
+			if (p <= cap) then
+				sum = sum + p
+				cnt = cnt + 1
+			end
+		end
+		if (cnt > 0) then
+			scanAvg = floor((sum / cnt) + 0.5)
+		end
+	end
+
+	local _, oldAvg, oldSeen = Atr_FastDB_Unpack(itemID)
+	local emaAvg
+	if (oldAvg and oldAvg > 0) then
+		emaAvg = floor((oldAvg * 0.75) + (scanAvg * 0.25) + 0.5)
+	else
+		emaAvg = scanAvg
+	end
+	local seen = (oldSeen or 0) + 1
+
+	db[itemID] = format("%d:%d:%d:%d", minP, emaAvg, seen, nowTs)
+
+	if (itemName and gAtr_ScanDB) then
+		gAtr_ScanDB[itemName] = minP
+	end
+end
+
+local function FastUpdateButtonLabel(text)
+	if (Atr_FastScanBtn) then
+		Atr_FastScanBtn:SetText(text or "Fast Scan")
+	end
+end
+
+function Atr_FastScan_Stop(reason)
+	fastState.mode = "IDLE"
+	fastState.co = nil
+	fastState.waitingPage = false
+	fastState.batchMin = nil
+	fastState.batchPrices = nil
+	fastState.batchName = nil
+	FastUpdateButtonLabel("Fast Scan")
+	if (reason) then
+		zc.msg_atr("|cff00e5ff[FastDB]|r " .. reason)
+	end
+end
+
+function Atr_FastScan_PrintStats()
+	local db = FastEnsureDB()
+	local count = 0
+	if (db) then
+		for _ in pairs(db) do
+			count = count + 1
+		end
+	end
+	UpdateAddOnMemoryUsage()
+	local memKB = GetAddOnMemoryUsage("Auctionator") or 0
+	zc.msg_atr(format("|cff00e5ff[FastDB]|r Indexed items: |cff00ff00%d|r  |  Auctionator RAM: |cffffff00%.2f MB|r (%.0f KB)", count, memKB / 1024, memKB))
+end
+
+local function FastProcessPageImmediate(numBatch, isPassive)
+	local db = FastEnsureDB()
+	if (not db or numBatch <= 0) then return 0 end
+
+	local bMin = {}
+	local bPrices = {}
+	local bName = {}
+
+	for i = 1, numBatch do
+		local name, _, count, _, _, _, _, _, buyoutPrice = GetAuctionItemInfo("list", i)
+		if (name and buyoutPrice and buyoutPrice > 0 and count and count > 0) then
+			local link = GetAuctionItemLink("list", i)
+			if (link) then
+				local idStr = strmatch(link, "item:(%d+)")
+				local itemID = idStr and tonumber(idStr)
+				if (itemID) then
+					local unitPrice = floor(buyoutPrice / count)
+					if (unitPrice > 0) then
+						local curMin = bMin[itemID]
+						if (not curMin or unitPrice < curMin) then
+							bMin[itemID] = unitPrice
+						end
+						local arr = bPrices[itemID]
+						if (not arr) then
+							bPrices[itemID] = { unitPrice }
+						else
+							arr[#arr + 1] = unitPrice
+						end
+						bName[itemID] = name
+					end
+				end
+			end
+		end
+	end
+
+	local nowTs = time()
+	local uniqueCount = 0
+	for itemID, minP in pairs(bMin) do
+		FastCommitItem(db, itemID, minP, bPrices[itemID], bName[itemID], nowTs)
+		uniqueCount = uniqueCount + 1
+	end
+	return uniqueCount
+end
+
+local function FastStartGetAllCoroutine(numBatch)
+	fastState.mode = "PROC_GETALL"
+	fastState.totalAuctions = numBatch
+
+	fastState.co = coroutine.create(function()
+		local db = FastEnsureDB()
+		local bMin = {}
+		local bPrices = {}
+		local bName = {}
+		local sliceStart = debugprofilestop()
+
+		for i = 1, numBatch do
+			local name, _, count, _, _, _, _, _, buyoutPrice = GetAuctionItemInfo("list", i)
+			if (name and buyoutPrice and buyoutPrice > 0 and count and count > 0) then
+				local link = GetAuctionItemLink("list", i)
+				if (link) then
+					local idStr = strmatch(link, "item:(%d+)")
+					local itemID = idStr and tonumber(idStr)
+					if (itemID) then
+						local unitPrice = floor(buyoutPrice / count)
+						if (unitPrice > 0) then
+							local curMin = bMin[itemID]
+							if (not curMin or unitPrice < curMin) then
+								bMin[itemID] = unitPrice
+							end
+							local arr = bPrices[itemID]
+							if (not arr) then
+								bPrices[itemID] = { unitPrice }
+							else
+								arr[#arr + 1] = unitPrice
+							end
+							bName[itemID] = name
+						end
+					end
+				end
+			end
+
+			if (i % 200 == 0 and (debugprofilestop() - sliceStart) >= FAST_FRAME_BUDGET_MS) then
+				FastUpdateButtonLabel(format("Fast: %d%%", floor((i / numBatch) * 85)))
+				coroutine.yield()
+				sliceStart = debugprofilestop()
+			end
+		end
+
+		local nowTs = time()
+		local committed = 0
+		sliceStart = debugprofilestop()
+		for itemID, minP in pairs(bMin) do
+			FastCommitItem(db, itemID, minP, bPrices[itemID], bName[itemID], nowTs)
+			committed = committed + 1
+			if (committed % 200 == 0 and (debugprofilestop() - sliceStart) >= FAST_FRAME_BUDGET_MS) then
+				FastUpdateButtonLabel("Fast: 95%")
+				coroutine.yield()
+				sliceStart = debugprofilestop()
+			end
+		end
+
+		AUCTIONATOR_LAST_SCAN_TIME = nowTs
+		local elapsed = GetTime() - fastState.startTime
+		UpdateAddOnMemoryUsage()
+		local memMB = (GetAddOnMemoryUsage("Auctionator") or 0) / 1024
+		Atr_FastScan_Stop(format("Done! %d auctions -> |cff00ff00%d items|r in %.1fs (RAM: %.2f MB)", numBatch, committed, elapsed, memMB))
+	end)
+end
+
+function Atr_FastScan_Start(forcePageMode)
+	if (not AuctionFrame or not AuctionFrame:IsShown()) then
+		zc.msg_atr("|cff00e5ff[FastDB]|r Open the Auction House first.")
+		return
+	end
+
+	if (fastState.mode ~= "IDLE") then
+		Atr_FastScan_Stop("Scan cancelled.")
+		return
+	end
+
+	local canQuery, canQueryAll = CanSendAuctionQuery()
+
+	if (not forcePageMode and canQueryAll) then
+		fastState.mode = "WAIT_GETALL"
+		fastState.startTime = GetTime()
+		FastUpdateButtonLabel("Fetching...")
+		zc.msg_atr("|cff00e5ff[FastDB]|r Starting |cff00ff00GetAll|r full AH scan (zero-freeze coroutine mode)...")
+		QueryAuctionItems("", nil, nil, 0, 0, 0, 0, 0, 0, true)
+		return
+	end
+
+	if (not forcePageMode and not canQueryAll) then
+		zc.msg_atr("|cff00e5ff[FastDB]|r Server GetAll is on 15m cooldown -> running |cffffff00Fast Page Scan|r (click button or /atr stopscan to stop anytime).")
+	else
+		zc.msg_atr("|cff00e5ff[FastDB]|r Starting |cffffff00Fast Page Scan|r...")
+	end
+
+	fastState.mode = "PAGE_SCAN"
+	fastState.startTime = GetTime()
+	fastState.page = 0
+	fastState.totalPages = 0
+	fastState.totalItems = 0
+	fastState.waitingPage = false
+	fastState.pageTimeout = 0
+	FastUpdateButtonLabel("Page 1...")
+end
+
+local function FastEnsureButton()
+	if (Atr_FastScanBtn or not AuctionFrame) then return end
+
+	local btn = CreateFrame("Button", "Atr_FastScanBtn", AuctionFrame, "UIPanelButtonTemplate")
+	btn:SetSize(96, 22)
+	if (Atr_FullScanButton) then
+		btn:SetPoint("RIGHT", Atr_FullScanButton, "LEFT", -4, 0)
+	else
+		btn:SetPoint("TOPRIGHT", AuctionFrame, "TOPRIGHT", -36, -14)
+	end
+	btn:SetText("Fast Scan")
+	btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+	btn:SetScript("OnClick", function(_, mouseBtn)
+		if (mouseBtn == "RightButton") then
+			Atr_FastScan_PrintStats()
+		else
+			Atr_FastScan_Start(false)
+		end
+	end)
+	btn:SetScript("OnEnter", function(owner)
+		GameTooltip:SetOwner(owner, "ANCHOR_TOP")
+		GameTooltip:SetText("FastDB AH Scanner", 0, 0.9, 1)
+		GameTooltip:AddLine("Left-Click: Fast Full AH Scan (GetAll / Page fallback)", 1, 1, 1)
+		GameTooltip:AddLine("Right-Click: Show indexed item count & RAM usage", 0.8, 0.8, 0.8)
+		GameTooltip:AddLine("Also auto-saves every item you browse on the AH!", 0.4, 1, 0.4)
+		GameTooltip:Show()
+	end)
+	btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
+
+	if (ElvUI and ElvUI[1]) then
+		local E = ElvUI[1]
+		local S = E.GetModule and E:GetModule("Skins", true)
+		if (S and S.HandleButton) then
+			pcall(S.HandleButton, S, btn)
+		end
+	end
+end
+
+local fastDriver = CreateFrame("Frame")
+fastDriver:RegisterEvent("AUCTION_HOUSE_SHOW")
+fastDriver:RegisterEvent("AUCTION_HOUSE_CLOSED")
+fastDriver:RegisterEvent("AUCTION_ITEM_LIST_UPDATE")
+
+fastDriver:SetScript("OnEvent", function(_, event)
+	if (event == "AUCTION_HOUSE_SHOW") then
+		FastEnsureButton()
+		return
+	elseif (event == "AUCTION_HOUSE_CLOSED") then
+		if (fastState.mode ~= "IDLE") then
+			Atr_FastScan_Stop("Auction House closed.")
+		end
+		return
+	end
+
+	-- AUCTION_ITEM_LIST_UPDATE
+	local numBatch, totalAuctions = GetNumAuctionItems("list")
+	if (not numBatch or numBatch <= 0) then
+		if (fastState.mode == "PAGE_SCAN" and fastState.waitingPage) then
+			Atr_FastScan_Stop(format("Page scan complete! Updated %d items in %.1fs.", fastState.totalItems, GetTime() - fastState.startTime))
+		end
+		return
+	end
+
+	if (fastState.mode == "WAIT_GETALL") then
+		FastStartGetAllCoroutine(numBatch)
+	elseif (fastState.mode == "PAGE_SCAN" and fastState.waitingPage) then
+		fastState.waitingPage = false
+		local updated = FastProcessPageImmediate(numBatch, false)
+		fastState.totalItems = fastState.totalItems + updated
+		fastState.totalPages = math.ceil((totalAuctions or numBatch) / 50)
+		fastState.page = fastState.page + 1
+		if (fastState.page >= fastState.totalPages or numBatch < 50) then
+			AUCTIONATOR_LAST_SCAN_TIME = time()
+			UpdateAddOnMemoryUsage()
+			local memMB = (GetAddOnMemoryUsage("Auctionator") or 0) / 1024
+			Atr_FastScan_Stop(format("Page scan done! %d pages, |cff00ff00%d items|r in %.1fs (RAM: %.2f MB)", fastState.page, fastState.totalItems, GetTime() - fastState.startTime, memMB))
+		else
+			FastUpdateButtonLabel(format("P %d/%d", fastState.page + 1, fastState.totalPages))
+		end
+	elseif (fastState.mode == "IDLE" and numBatch <= 50) then
+		-- Passive auto-capture (<0.2ms): every AH search/browse updates tooltips instantly!
+		FastProcessPageImmediate(numBatch, true)
+	end
+end)
+
+fastDriver:SetScript("OnUpdate", function()
+	if (fastState.mode == "PROC_GETALL" and fastState.co) then
+		if (coroutine.status(fastState.co) == "dead") then
+			fastState.co = nil
+			fastState.mode = "IDLE"
+			FastUpdateButtonLabel("Fast Scan")
+			return
+		end
+		local ok, err = coroutine.resume(fastState.co)
+		if (not ok) then
+			Atr_FastScan_Stop("Scan error: " .. tostring(err))
+		end
+	elseif (fastState.mode == "PAGE_SCAN") then
+		if (not fastState.waitingPage) then
+			local canQuery = CanSendAuctionQuery()
+			if (canQuery) then
+				fastState.waitingPage = true
+				fastState.pageTimeout = GetTime() + 10
+				QueryAuctionItems("", nil, nil, 0, 0, 0, fastState.page, 0, 0, false)
+			end
+		elseif (GetTime() > fastState.pageTimeout) then
+			-- Retry page on server hiccup
+			fastState.waitingPage = false
+		end
+	end
+end)
