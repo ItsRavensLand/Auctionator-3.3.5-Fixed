@@ -2522,11 +2522,8 @@ local function FastEnsureButton()
 
 	local btn = CreateFrame("Button", "Atr_FastScanBtn", AuctionFrame, "UIPanelButtonTemplate")
 	btn:SetSize(96, 22)
-	if (Atr_FullScanButton) then
-		btn:SetPoint("RIGHT", Atr_FullScanButton, "LEFT", -4, 0)
-	else
-		btn:SetPoint("TOPRIGHT", AuctionFrame, "TOPRIGHT", -36, -14)
-	end
+	btn:SetFrameLevel(AuctionFrame:GetFrameLevel() + 10)
+	btn:SetPoint("TOPRIGHT", AuctionFrame, "TOPRIGHT", -34, -13)
 	btn:SetText("Fast Scan")
 	btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	btn:SetScript("OnClick", function(_, mouseBtn)
@@ -2603,7 +2600,18 @@ fastDriver:SetScript("OnEvent", function(_, event)
 end)
 
 fastDriver:SetScript("OnUpdate", function()
-	if (fastState.mode == "PROC_GETALL" and fastState.co) then
+	if (fastState.mode == "WAIT_GETALL") then
+		if ((GetTime() - fastState.startTime) > 12) then
+			zc.msg_atr("|cff00e5ff[FastDB]|r GetAll timed out on server -> switching to |cffffff00Fast Page Scan|r...")
+			fastState.mode = "PAGE_SCAN"
+			fastState.page = 0
+			fastState.totalPages = 0
+			fastState.totalItems = 0
+			fastState.waitingPage = false
+			fastState.pageTimeout = 0
+			FastUpdateButtonLabel("Page 1...")
+		end
+	elseif (fastState.mode == "PROC_GETALL" and fastState.co) then
 		if (coroutine.status(fastState.co) == "dead") then
 			fastState.co = nil
 			fastState.mode = "IDLE"
