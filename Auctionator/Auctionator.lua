@@ -688,6 +688,11 @@ local function Atr_SlashCmdFunction(msg)
 			Atr_FastScan_Start(false);
 		end
 
+	elseif (cmd == "bagscan" or cmd == "bags") then
+		if (Atr_FastScan_StartBagScan) then
+			Atr_FastScan_StartBagScan();
+		end
+
 	elseif (cmd == "getall") then
 		if (Atr_FastScan_Start) then
 			Atr_FastScan_Start(true);

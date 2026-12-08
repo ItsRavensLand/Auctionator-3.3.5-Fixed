@@ -2518,6 +2518,78 @@ function Atr_FastScan_Start(useGetAll)
 	FastUpdateButtonLabel("Page 1...")
 end
 
+local fastBagTip = CreateFrame("GameTooltip", "Atr_FastScanBagTip", nil, "GameTooltipTemplate")
+fastBagTip:SetOwner(WorldFrame, "ANCHOR_NONE")
+
+local function FastIsBagItemSoulbound(bag, slot)
+	fastBagTip:ClearLines()
+	fastBagTip:SetBagItem(bag, slot)
+	local numLines = fastBagTip:NumLines() or 0
+	local maxCheck = (numLines < 6) and numLines or 6
+	for line = 2, maxCheck do
+		local fs = _G["Atr_FastScanBagTipTextLeft" .. line]
+		local txt = fs and fs:GetText()
+		if (txt) then
+			if (txt == ITEM_SOULBOUND or txt == ITEM_BIND_ON_PICKUP or txt == ITEM_BIND_QUEST or txt == ITEM_ACCOUNTBOUND) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function FastCollectBagItems()
+	local seen = {}
+	local queue = {}
+	for bag = 0, 4 do
+		local numSlots = GetContainerNumSlots(bag) or 0
+		for slot = 1, numSlots do
+			local link = GetContainerItemLink(bag, slot)
+			if (link) then
+				local idStr = strmatch(link, "item:(%d+)")
+				local itemID = idStr and tonumber(idStr)
+				if (itemID and not seen[itemID]) then
+					local name, _, quality = GetItemInfo(link)
+					if (name and quality and quality >= 1 and not FastIsBagItemSoulbound(bag, slot)) then
+						seen[itemID] = true
+						queue[#queue + 1] = { id = itemID, name = name }
+					end
+				end
+			end
+		end
+	end
+	return queue
+end
+
+function Atr_FastScan_StartBagScan()
+	if (not AuctionFrame or not AuctionFrame:IsShown()) then
+		zc.msg_atr("|cff00e5ff[FastDB]|r Open the Auction House first.")
+		return
+	end
+
+	if (fastState.mode ~= "IDLE") then
+		Atr_FastScan_Stop("Scan cancelled.")
+		return
+	end
+
+	local queue = FastCollectBagItems()
+	if (#queue == 0) then
+		zc.msg_atr("|cff00e5ff[FastDB]|r No tradeable (non-soulbound) items found in your bags.")
+		return
+	end
+
+	fastState.mode = "BAG_SCAN"
+	fastState.startTime = GetTime()
+	fastState.bagQueue = queue
+	fastState.bagIndex = 1
+	fastState.bagPriced = 0
+	fastState.waitingPage = false
+	fastState.pageTimeout = 0
+	fastState.nextPageTime = 0
+	FastUpdateButtonLabel(format("Bag 1/%d", #queue))
+	zc.msg_atr(format("|cff00e5ff[FastDB]|r Scanning |cff00ff00%d bag items|r on AH (Warmane-safe, ~0.85s each)...", #queue))
+end
+
 local function FastEnsureButton()
 	if (Atr_FastScanBtn or not AuctionFrame) then return end
 
@@ -2526,10 +2598,9 @@ local function FastEnsureButton()
 	btn:SetFrameLevel(AuctionFrame:GetFrameLevel() + 10)
 	btn:SetPoint("TOPRIGHT", AuctionFrame, "TOPRIGHT", -34, -13)
 	btn:SetText("Fast Scan")
-	btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
 	btn:SetScript("OnClick", function(_, mouseBtn)
 		if (mouseBtn == "RightButton") then
-			Atr_FastScan_PrintStats()
+			Atr_FastScan_StartBagScan()
 		else
 			Atr_FastScan_Start(false)
 		end
@@ -2537,9 +2608,9 @@ local function FastEnsureButton()
 	btn:SetScript("OnEnter", function(owner)
 		GameTooltip:SetOwner(owner, "ANCHOR_TOP")
 		GameTooltip:SetText("FastDB AH Scanner (Warmane-Safe)", 0, 0.9, 1)
-		GameTooltip:AddLine("Left-Click: Safe throttled AH Page Scan (no DC)", 1, 1, 1)
-		GameTooltip:AddLine("Right-Click: Show indexed item count & RAM usage", 0.8, 0.8, 0.8)
-		GameTooltip:AddLine("Also auto-saves every item you browse on the AH!", 0.4, 1, 0.4)
+		GameTooltip:AddLine("Left-Click: Scan whole AH (safe page scan)", 1, 1, 1)
+		GameTooltip:AddLine("Right-Click: Scan ONLY tradeable items in your bags!", 0.25, 1, 0.45)
+		GameTooltip:AddLine("Click again anytime to stop • /atr stats for RAM", 0.8, 0.8, 0.8)
 		GameTooltip:Show()
 	end)
 	btn:SetScript("OnLeave", function() GameTooltip:Hide() end)
@@ -2551,6 +2622,7 @@ local function FastEnsureButton()
 			pcall(S.HandleButton, S, btn)
 		end
 	end
+	btn:RegisterForClicks("AnyUp")
 end
 
 local fastDriver = CreateFrame("Frame")
@@ -2558,12 +2630,29 @@ fastDriver:RegisterEvent("AUCTION_HOUSE_SHOW")
 fastDriver:RegisterEvent("AUCTION_HOUSE_CLOSED")
 fastDriver:RegisterEvent("AUCTION_ITEM_LIST_UPDATE")
 
+local function FastAdvanceBagScan()
+	fastState.bagIndex = (fastState.bagIndex or 1) + 1
+	local total = fastState.bagQueue and #fastState.bagQueue or 0
+	if (fastState.bagIndex > total) then
+		AUCTIONATOR_LAST_SCAN_TIME = time()
+		UpdateAddOnMemoryUsage()
+		local memMB = (GetAddOnMemoryUsage("Auctionator") or 0) / 1024
+		local priced = fastState.bagPriced or 0
+		fastState.bagQueue = nil
+		Atr_FastScan_Stop(format("Bag scan done! Priced |cff00ff00%d/%d|r bag items in %.1fs (RAM: %.2f MB)", priced, total, GetTime() - fastState.startTime, memMB))
+	else
+		fastState.nextPageTime = GetTime() + 0.85
+		FastUpdateButtonLabel(format("Bag %d/%d", fastState.bagIndex, total))
+	end
+end
+
 fastDriver:SetScript("OnEvent", function(_, event)
 	if (event == "AUCTION_HOUSE_SHOW") then
 		FastEnsureButton()
 		return
 	elseif (event == "AUCTION_HOUSE_CLOSED") then
 		if (fastState.mode ~= "IDLE") then
+			fastState.bagQueue = nil
 			Atr_FastScan_Stop("Auction House closed.")
 		end
 		return
@@ -2574,12 +2663,22 @@ fastDriver:SetScript("OnEvent", function(_, event)
 	if (not numBatch or numBatch <= 0) then
 		if (fastState.mode == "PAGE_SCAN" and fastState.waitingPage) then
 			Atr_FastScan_Stop(format("Page scan complete! Updated %d items in %.1fs.", fastState.totalItems, GetTime() - fastState.startTime))
+		elseif (fastState.mode == "BAG_SCAN" and fastState.waitingPage) then
+			fastState.waitingPage = false
+			FastAdvanceBagScan()
 		end
 		return
 	end
 
 	if (fastState.mode == "WAIT_GETALL") then
 		FastStartGetAllCoroutine(numBatch)
+	elseif (fastState.mode == "BAG_SCAN" and fastState.waitingPage) then
+		fastState.waitingPage = false
+		local updated = FastProcessPageImmediate(numBatch, false)
+		if (updated > 0) then
+			fastState.bagPriced = (fastState.bagPriced or 0) + 1
+		end
+		FastAdvanceBagScan()
 	elseif (fastState.mode == "PAGE_SCAN" and fastState.waitingPage) then
 		fastState.waitingPage = false
 		local updated = FastProcessPageImmediate(numBatch, false)
@@ -2623,6 +2722,22 @@ fastDriver:SetScript("OnUpdate", function()
 		local ok, err = coroutine.resume(fastState.co)
 		if (not ok) then
 			Atr_FastScan_Stop("Scan error: " .. tostring(err))
+		end
+	elseif (fastState.mode == "BAG_SCAN") then
+		if (not fastState.waitingPage) then
+			local item = fastState.bagQueue and fastState.bagQueue[fastState.bagIndex]
+			if (not item) then
+				FastAdvanceBagScan()
+				return
+			end
+			if (GetTime() >= (fastState.nextPageTime or 0) and CanSendAuctionQuery()) then
+				fastState.waitingPage = true
+				fastState.pageTimeout = GetTime() + 8
+				QueryAuctionItems(item.name, nil, nil, 0, 0, 0, 0, 0, 0, false)
+			end
+		elseif (GetTime() > fastState.pageTimeout) then
+			fastState.waitingPage = false
+			FastAdvanceBagScan()
 		end
 	elseif (fastState.mode == "PAGE_SCAN") then
 		if (not fastState.waitingPage) then
