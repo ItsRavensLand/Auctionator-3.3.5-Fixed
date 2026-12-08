@@ -683,12 +683,12 @@ local function Atr_SlashCmdFunction(msg)
 		
 		zc.msg_atr ("memory usage: "..Atr_GetAuctionatorMemString());
 
-	elseif (cmd == "fastscan" or cmd == "fscan" or cmd == "fullscan") then
+	elseif (cmd == "fastscan" or cmd == "fscan" or cmd == "fullscan" or cmd == "pagescan" or cmd == "pscan") then
 		if (Atr_FastScan_Start) then
 			Atr_FastScan_Start(false);
 		end
 
-	elseif (cmd == "pagescan" or cmd == "pscan") then
+	elseif (cmd == "getall") then
 		if (Atr_FastScan_Start) then
 			Atr_FastScan_Start(true);
 		end

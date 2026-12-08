@@ -2277,6 +2277,7 @@ local fastState = {
 	totalPages = 0,
 	waitingPage = false,
 	pageTimeout = 0,
+	nextPageTime = 0,
 	totalAuctions = 0,
 	totalItems = 0,
 	batchMin = nil,
@@ -2479,7 +2480,7 @@ local function FastStartGetAllCoroutine(numBatch)
 	end)
 end
 
-function Atr_FastScan_Start(forcePageMode)
+function Atr_FastScan_Start(useGetAll)
 	if (not AuctionFrame or not AuctionFrame:IsShown()) then
 		zc.msg_atr("|cff00e5ff[FastDB]|r Open the Auction House first.")
 		return
@@ -2492,21 +2493,20 @@ function Atr_FastScan_Start(forcePageMode)
 
 	local canQuery, canQueryAll = CanSendAuctionQuery()
 
-	if (not forcePageMode and canQueryAll) then
-		fastState.mode = "WAIT_GETALL"
-		fastState.startTime = GetTime()
-		FastUpdateButtonLabel("Fetching...")
-		zc.msg_atr("|cff00e5ff[FastDB]|r Starting |cff00ff00GetAll|r full AH scan (zero-freeze coroutine mode)...")
-		QueryAuctionItems("", nil, nil, 0, 0, 0, 0, 0, 0, true)
-		return
+	if (useGetAll) then
+		if (not canQueryAll) then
+			zc.msg_atr("|cff00e5ff[FastDB]|r Server GetAll is on 15m cooldown -> running |cffffff00Warmane-Safe Page Scan|r instead.")
+		else
+			fastState.mode = "WAIT_GETALL"
+			fastState.startTime = GetTime()
+			FastUpdateButtonLabel("Fetching...")
+			zc.msg_atr("|cff00e5ff[FastDB]|r Starting |cff00ff00GetAll|r bulk scan (warning: may DC on high-pop realms)...")
+			QueryAuctionItems("", nil, nil, 0, 0, 0, 0, 0, 0, true)
+			return
+		end
 	end
 
-	if (not forcePageMode and not canQueryAll) then
-		zc.msg_atr("|cff00e5ff[FastDB]|r Server GetAll is on 15m cooldown -> running |cffffff00Fast Page Scan|r (click button or /atr stopscan to stop anytime).")
-	else
-		zc.msg_atr("|cff00e5ff[FastDB]|r Starting |cffffff00Fast Page Scan|r...")
-	end
-
+	zc.msg_atr("|cff00e5ff[FastDB]|r Starting |cff00ff00Warmane-Safe Page Scan|r (~0.85s/page, click button or /atr stopscan anytime).")
 	fastState.mode = "PAGE_SCAN"
 	fastState.startTime = GetTime()
 	fastState.page = 0
@@ -2514,6 +2514,7 @@ function Atr_FastScan_Start(forcePageMode)
 	fastState.totalItems = 0
 	fastState.waitingPage = false
 	fastState.pageTimeout = 0
+	fastState.nextPageTime = 0
 	FastUpdateButtonLabel("Page 1...")
 end
 
@@ -2535,8 +2536,8 @@ local function FastEnsureButton()
 	end)
 	btn:SetScript("OnEnter", function(owner)
 		GameTooltip:SetOwner(owner, "ANCHOR_TOP")
-		GameTooltip:SetText("FastDB AH Scanner", 0, 0.9, 1)
-		GameTooltip:AddLine("Left-Click: Fast Full AH Scan (GetAll / Page fallback)", 1, 1, 1)
+		GameTooltip:SetText("FastDB AH Scanner (Warmane-Safe)", 0, 0.9, 1)
+		GameTooltip:AddLine("Left-Click: Safe throttled AH Page Scan (no DC)", 1, 1, 1)
 		GameTooltip:AddLine("Right-Click: Show indexed item count & RAM usage", 0.8, 0.8, 0.8)
 		GameTooltip:AddLine("Also auto-saves every item you browse on the AH!", 0.4, 1, 0.4)
 		GameTooltip:Show()
@@ -2591,6 +2592,7 @@ fastDriver:SetScript("OnEvent", function(_, event)
 			local memMB = (GetAddOnMemoryUsage("Auctionator") or 0) / 1024
 			Atr_FastScan_Stop(format("Page scan done! %d pages, |cff00ff00%d items|r in %.1fs (RAM: %.2f MB)", fastState.page, fastState.totalItems, GetTime() - fastState.startTime, memMB))
 		else
+			fastState.nextPageTime = GetTime() + 0.85
 			FastUpdateButtonLabel(format("P %d/%d", fastState.page + 1, fastState.totalPages))
 		end
 	elseif (fastState.mode == "IDLE" and numBatch <= 50) then
@@ -2624,8 +2626,7 @@ fastDriver:SetScript("OnUpdate", function()
 		end
 	elseif (fastState.mode == "PAGE_SCAN") then
 		if (not fastState.waitingPage) then
-			local canQuery = CanSendAuctionQuery()
-			if (canQuery) then
+			if (GetTime() >= (fastState.nextPageTime or 0) and CanSendAuctionQuery()) then
 				fastState.waitingPage = true
 				fastState.pageTimeout = GetTime() + 10
 				QueryAuctionItems("", nil, nil, 0, 0, 0, fastState.page, 0, 0, false)
