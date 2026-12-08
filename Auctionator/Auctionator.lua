@@ -1035,23 +1035,25 @@ function Atr_Init()
 
 	if (Atr_InitOptionsPanels and not Atr_InitOptionsPanelsHooked) then
 		hooksecurefunc("Atr_InitOptionsPanels", function()
-			if (Atr_SkinOptionsForElvUI) then 	if (Atr_Batch_SwapButton and S.HandleButton) then
-		if (Atr_Batch_SwapButton.Height) then Atr_Batch_SwapButton:Height(18); end
-		if (Atr_Batch_SwapButton.Width) then Atr_Batch_SwapButton:Width(48); end
-	end
-
-	Atr_SkinOptionsForElvUI(); end
+			if (Atr_SkinOptionsForElvUI) then
+				if (Atr_Batch_SwapButton) then
+					if (Atr_Batch_SwapButton.Height) then Atr_Batch_SwapButton:Height(18); end
+					if (Atr_Batch_SwapButton.Width) then Atr_Batch_SwapButton:Width(48); end
+				end
+				Atr_SkinOptionsForElvUI();
+			end
 		end);
 		Atr_InitOptionsPanelsHooked = true;
 	end
 	if (Atr_SetupStackingFrame and not Atr_SetupStackingFrameHooked) then
 		hooksecurefunc("Atr_SetupStackingFrame", function()
-			if (Atr_SkinOptionsForElvUI) then 	if (Atr_Batch_SwapButton and S.HandleButton) then
-		if (Atr_Batch_SwapButton.Height) then Atr_Batch_SwapButton:Height(18); end
-		if (Atr_Batch_SwapButton.Width) then Atr_Batch_SwapButton:Width(48); end
-	end
-
-	Atr_SkinOptionsForElvUI(); end
+			if (Atr_SkinOptionsForElvUI) then
+				if (Atr_Batch_SwapButton) then
+					if (Atr_Batch_SwapButton.Height) then Atr_Batch_SwapButton:Height(18); end
+					if (Atr_Batch_SwapButton.Width) then Atr_Batch_SwapButton:Width(48); end
+				end
+				Atr_SkinOptionsForElvUI();
+			end
 		end);
 		Atr_SetupStackingFrameHooked = true;
 	end
