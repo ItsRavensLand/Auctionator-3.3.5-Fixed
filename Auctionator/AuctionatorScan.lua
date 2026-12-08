@@ -2594,9 +2594,9 @@ local function FastEnsureButton()
 	if (Atr_FastScanBtn or not AuctionFrame) then return end
 
 	local btn = CreateFrame("Button", "Atr_FastScanBtn", AuctionFrame, "UIPanelButtonTemplate")
-	btn:SetSize(96, 22)
+	btn:SetSize(92, 19)
 	btn:SetFrameLevel(AuctionFrame:GetFrameLevel() + 10)
-	btn:SetPoint("TOPRIGHT", AuctionFrame, "TOPRIGHT", -34, -13)
+	btn:SetPoint("TOPRIGHT", AuctionFrame, "TOPRIGHT", -30, -4)
 	btn:SetText("Fast Scan")
 	btn:SetScript("OnClick", function(_, mouseBtn)
 		if (mouseBtn == "RightButton") then
