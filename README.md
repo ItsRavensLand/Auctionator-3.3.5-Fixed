@@ -1,47 +1,37 @@
-# Auctionator Fixed
-### _Tested on 3.3.5a (Warmane and Epoch)_
+# Auctionator 3.3.5 Fixed — FastDB Edition
+### _Tested on WotLK 3.3.5a (Warmane) • Maintained by Council of Nerds_
 
-Auctionator is designed for casual everyday auction house users. Auctionator makes the auction house easier to use, by presenting auction house listings clearly and succinctly, and by eliminating the tedium involved in posting and managing auctions.
-##### Original author: `Zirco`
+Auctionator is designed for casual and power Auction House users alike, making buying, selling, undercutting, and price-checking fast and effortless on WotLK 3.3.5a.
 
-## Installation
-- Download the repository ZIP and extract the `Auctionator` folder into `Interface/AddOns/`.
-- Use the direct link: [Download ZIP](https://github.com/thierbig/Auctionator-3.3.5-Fixed/archive/refs/heads/main.zip)
- 
-## OG Features
-- Fixed a bug while performing a full scan of the auction house, when the names of some items are not loaded from the server and it caused an infinity hang;
-- A new mark has been added to the items tooltip - the [median](https://en.wikipedia.org/wiki/Median) price. Calculated based on the last 15 full scans of the auction house and stored in `SavedVars`.
+*Original author: `Zirco` • Forked & upgraded with the FastDB engine.*
 
-## New Features
-- 20 seconds timeout on full scan, which would mean infinite hang anyway
-- 2 seconds timeout on buy scan, which would mean infinite hang anyway
-- Added modern-like "Inventory" section on the "sell" tab
-- Alt-right click to list items from bag (can't do right click because of game limitation) (might not work becauxse of other addons)
-- Fix performance bug when changing zones
-
-## Remaining Issues
-- Fix .xml positions on the sell tab history for visual enhancement (3-4 lines of height required)
-- Fix when listing stacks of items, need to re-open sell tab window
-- Fix lua errors conflicts for some addons/users
-- Fix alt click issue for some users
-
-If anyone wants to do a PR, it would be appreciated although the addon is in a good state now
-
-See the screenshot for modern inventory for ultra fast listing
-<img width="1495" height="780" alt="image" src="https://github.com/user-attachments/assets/1ab30eab-9207-44e3-8e23-8865279f25ac" />
-
-
+## Screenshots
 
 <p align="center">
-<img src="https://i115.fastpic.org/big/2021/0926/e6/020ebdf2dfa301ea50233b5315c318e6.png">
+  <img src="assets/ah-window.png" alt="Auctionator Sell Tab with Fast Scan" />
+  <br /><br />
+  <img src="assets/tooltip-fastdb.png" alt="Instant FastDB Tooltip Pricing" />
 </p>
 
-## How to use (only once every 15-20 minutes)
- - Open the auction house;
- - Select first 'Browse' tab;
- - Clear search filter if exist;
- - Press 'Search' to load all auction items to game cache;
- - Select 'Buy' or 'Sell' tab;
- - Press 'Full Scan' button at top;
- - Press 'Start Scanning'.
- - Wait until finish.
+## Installation
+- Direct download: [Download ZIP](https://github.com/ItsRavensLand/Auctionator-3.3.5-Fixed/archive/refs/heads/main.zip)
+- Extract the `Auctionator` folder directly into `World of Warcraft 3.3.5a/Interface/AddOns/`.
+- Launch WoW and make sure *Load out of date AddOns* is enabled if needed.
+
+## FastDB Edition Features
+- **FastDB Packed Engine:** Ultra-low-memory `itemID`-keyed price database (stays under ~10 MB RAM instead of heavy bloated tables).
+- **Instant `O(1)` Tooltips:** Hover any item in bags, chat, or AH to see live **Auction** lowest buyout (with scan age) + outlier-filtered **Auction Avg** in microseconds.
+- **1-Click Bag Scan (Right-Click):** Right-click the **Fast Scan** button (or type `/atr bagscan`) to scan **only tradeable items in your bags** in seconds — no waiting through 2,500+ AH pages!
+- **Warmane-Safe Full Scanner (Left-Click):** Throttled page scanner (~0.85s/page) built to prevent server disconnects, plus **Passive Auto-Capture** that automatically saves prices from every normal AH search you do.
+- **Slash Commands:**
+  - `/atr bagscan` — Scan only tradeable (non-soulbound) items in your bags
+  - `/atr fastscan` — Start Warmane-safe whole-AH page scan
+  - `/atr stopscan` — Stop an active scan (all scanned pages are already saved)
+  - `/atr stats` — Show total indexed items & exact Auctionator RAM usage
+- **3.3.5a Fixes & ElvUI Skinning:** Fixed nil global skin errors and cleaned up ElvUI styling.
+
+## Original Fork Improvements
+- Modern "Inventory" panel on the Sell tab for quick listing.
+- Alt-Right-Click bag listing support.
+- Query timeouts to prevent infinite scan hangs.
+- Performance fixes when changing zones.
