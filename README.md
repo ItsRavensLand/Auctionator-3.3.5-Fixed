@@ -1,4 +1,9 @@
 # Auctionator 3.3.5 Fixed — FastDB Edition
+
+<p align="center">
+  <img src="assets/icon-small.png" alt="Auctionator FastDB Icon" />
+</p>
+
 ### _Tested on WotLK 3.3.5a (Warmane) • Maintained by Council of Nerds_
 
 Auctionator is designed for casual and power Auction House users alike, making buying, selling, undercutting, and price-checking fast and effortless on WotLK 3.3.5a.
